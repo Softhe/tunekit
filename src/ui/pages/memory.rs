@@ -70,19 +70,31 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     ui.label(RichText::new(format!("of {}", format_bytes(m.total))).color(FAINT));
                 });
                 ui.add_space(6.0);
-                let low = m.standby_by_priority[0] + m.standby_by_priority[1];
+                // Priority 0 only: that is what "Purge low-priority standby list" frees.
                 ui.label(
                     RichText::new(format!(
-                        "Low-priority standby (0–1): {}   ·   Standby priorities 0–7: {}",
-                        format_bytes(low),
-                        m.standby_by_priority
-                            .iter()
-                            .map(|b| format_bytes(*b))
-                            .collect::<Vec<_>>()
-                            .join(" / ")
+                        "Low-priority standby (priority 0): {}",
+                        format_bytes(m.standby_by_priority[0])
                     ))
                     .small()
                     .color(FAINT),
+                );
+                // One line that never wraps, so the buttons below don't move between
+                // refreshes as the numbers change length.
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "Standby by priority 0–7: {}",
+                            m.standby_by_priority
+                                .iter()
+                                .map(|b| format_bytes(*b))
+                                .collect::<Vec<_>>()
+                                .join(" / ")
+                        ))
+                        .small()
+                        .color(FAINT),
+                    )
+                    .truncate(),
                 );
             }
             Some(Err(e)) => widgets::error_box(ui, &format!("Could not read memory lists: {e}")),

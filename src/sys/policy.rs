@@ -57,6 +57,21 @@ pub fn scheduling() -> io::Result<Scheduling> {
     })
 }
 
+/// Writes or clears `KGroups\00\SmallProcessorMask`. Setting it creates `KGroups\00`;
+/// clearing it removes that key (and `KGroups`) again once they are empty.
+pub fn set_small_processor_mask(mask: Option<u64>) -> io::Result<()> {
+    super::irq::set_mask(KGROUP_PATH, "SmallProcessorMask", mask)?;
+    if mask.is_some_and(|m| m != 0) {
+        return Ok(());
+    }
+    let (kgroups, group) = KGROUP_PATH
+        .rsplit_once('\\')
+        .expect("KGROUP_PATH has a parent");
+    reg::delete_key_if_empty(HKLM, kgroups, group)?;
+    let (kernel, name) = kgroups.rsplit_once('\\').expect("KGroups has a parent");
+    reg::delete_key_if_empty(HKLM, kernel, name)
+}
+
 // ---------------------------------------------------------- Compatibility
 
 pub fn compat_entries() -> io::Result<Vec<CompatEntry>> {

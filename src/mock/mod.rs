@@ -243,6 +243,9 @@ pub mod irq {
     pub fn set_mask(_p: &str, _n: &str, _m: Option<u64>) -> io::Result<()> {
         Ok(())
     }
+    pub fn missing_key(_path: &str) -> Option<String> {
+        None
+    }
 }
 
 pub mod display {
@@ -460,6 +463,9 @@ pub mod policy {
         Ok(())
     }
     pub fn set_ifeo_value(_e: &IfeoEntry, _n: &str, _v: Option<u32>) -> io::Result<()> {
+        Ok(())
+    }
+    pub fn set_small_processor_mask(_m: Option<u64>) -> io::Result<()> {
         Ok(())
     }
     pub fn scheduling() -> io::Result<Scheduling> {

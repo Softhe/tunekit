@@ -363,6 +363,43 @@ impl App {
     // ---------------------------------------------------------- chrome
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
+        // The footer gets its own panel and the navigation scrolls above it, so that in
+        // a short window the footer can't cover nav items (Memory was unreachable).
+        egui::Panel::bottom("nav_footer")
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().inner_margin(Margin {
+                left: 0,
+                right: 0,
+                top: 8,
+                bottom: 14,
+            }))
+            .show(ui, |ui| self.sidebar_footer(ui));
+        egui::ScrollArea::vertical()
+            .id_salt("nav_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| self.sidebar_nav(ui));
+    }
+
+    fn sidebar_footer(&mut self, ui: &mut egui::Ui) {
+        if self.elevated {
+            widgets::pill(ui, "Administrator", OK);
+        } else {
+            widgets::pill(ui, "Not elevated — read only", WARN);
+        }
+        ui.add_space(4.0);
+        if ui
+            .add_sized(
+                [ui.available_width(), 32.0],
+                egui::Button::new("Restart Windows…"),
+            )
+            .clicked()
+        {
+            self.ask_reboot();
+        }
+    }
+
+    fn sidebar_nav(&mut self, ui: &mut egui::Ui) {
         ui.add_space(18.0);
         ui.horizontal(|ui| {
             ui.add_space(6.0);
@@ -390,24 +427,7 @@ impl App {
                 self.nav_item(ui, p);
             }
         }
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            ui.add_space(14.0);
-            if ui
-                .add_sized(
-                    [ui.available_width(), 32.0],
-                    egui::Button::new("Restart Windows…"),
-                )
-                .clicked()
-            {
-                self.ask_reboot();
-            }
-            ui.add_space(4.0);
-            if self.elevated {
-                widgets::pill(ui, "Administrator", OK);
-            } else {
-                widgets::pill(ui, "Not elevated — read only", WARN);
-            }
-        });
+        ui.add_space(8.0);
     }
 
     fn nav_item(&mut self, ui: &mut egui::Ui, p: Page) {

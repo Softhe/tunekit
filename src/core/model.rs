@@ -68,6 +68,8 @@ impl PciDevice {
             assignment_set_override: self.assignment_set_override,
             msi_supported: self.msi_supported,
             message_number_limit: self.message_number_limit,
+            affinity_missing: None,
+            msi_missing: None,
         }
     }
 
@@ -182,6 +184,37 @@ pub fn plausible_hsync_khz(numerator: u32, denominator: u32) -> Option<f64> {
 /// Vertical refresh in Hz; anything at or below 1 Hz is a placeholder.
 pub fn plausible_refresh_hz(hz: f64) -> Option<f64> {
     (hz > 1.0).then_some(hz)
+}
+
+/// Display text of a device's `FriendlyName` / `DeviceDesc` registry value.
+///
+/// These are often indirect strings: `@oem.inf,%desc%;Friendly Name`, or a resource
+/// reference followed by a `%1`-style template and its arguments in parentheses, e.g.
+/// `@usbxhci.sys,#1073807361;%1 USB %2 eXtensible Host Controller - %3 (Microsoft);(Standard,3.20,1.20)`.
+pub fn device_display_name(raw: &str) -> String {
+    let raw = raw.trim();
+    let Some(rest) = raw.strip_prefix('@') else {
+        return raw.to_string();
+    };
+    let parts: Vec<&str> = rest.split(';').collect();
+    if parts.len() < 2 {
+        return raw.to_string();
+    }
+    let last = parts[parts.len() - 1].trim();
+    let args = last
+        .strip_prefix('(')
+        .and_then(|s| s.strip_suffix(')'))
+        .filter(|_| parts.len() >= 3);
+    let Some(args) = args else {
+        return parts[1..].join(";").trim().to_string();
+    };
+    let mut text = parts[1..parts.len() - 1].join(";");
+    let args: Vec<&str> = args.split(',').map(str::trim).collect();
+    // Highest index first so that %1 doesn't match the start of %10.
+    for (i, a) in args.iter().enumerate().rev() {
+        text = text.replace(&format!("%{}", i + 1), a);
+    }
+    text.trim().to_string()
 }
 
 pub fn output_label(v: u32) -> &'static str {
@@ -407,6 +440,40 @@ mod tests {
         assert_eq!(plausible_pixel_rate_mhz(148_500_000, true), Some(148.5));
         assert_eq!(plausible_hsync_khz(67_500, 1), Some(67.5));
         assert_eq!(plausible_refresh_hz(59.94), Some(59.94));
+    }
+
+    #[test]
+    fn device_names_resolve_indirect_strings() {
+        // Values read from a Windows 11 LTSC 2024 VMware guest.
+        assert_eq!(
+            device_display_name(
+                r"@System32\drivers\usbxhci.sys,#1073807361;%1 USB %2 eXtensible Host Controller - %3 (Microsoft);(Standard,3.20,1.20)"
+            ),
+            "Standard USB 3.20 eXtensible Host Controller - 1.20 (Microsoft)"
+        );
+        assert_eq!(
+            device_display_name(
+                r"@usbxhci.inf,%pci\cc_0c0330.devicedesc%;USB xHCI Compliant Host Controller"
+            ),
+            "USB xHCI Compliant Host Controller"
+        );
+        assert_eq!(
+            device_display_name("@oem7.inf,%svga%;VMware SVGA 3D"),
+            "VMware SVGA 3D"
+        );
+        assert_eq!(
+            device_display_name("Standard NVM Express Controller"),
+            "Standard NVM Express Controller"
+        );
+        // Text after the resource reference that isn't an argument list is kept whole.
+        assert_eq!(
+            device_display_name("@x.inf,%a%;Name; with (note)"),
+            "Name; with (note)"
+        );
+        assert_eq!(
+            device_display_name("@x.sys,#1;%1 and %10;(a,b,c,d,e,f,g,h,i,j)"),
+            "a and j"
+        );
     }
 
     #[test]

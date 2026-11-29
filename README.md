@@ -48,7 +48,11 @@ Display (WARP).
 - Opening a page never writes anything. Stored values outside the range a device or power setting
   reports (for example a `MessageNumberLimit` above the device's maximum) are shown as they are, not
   clamped and saved.
-- Removing a process priority or compatibility entry also removes the key it leaves empty.
+- Removing a process priority or compatibility entry also removes the key it leaves empty, and
+  clearing the small processor mask removes the empty `KGroups` keys.
+- Interrupt and CPU scheduling exports restore the exported state exactly. A key that didn't exist
+  at export time is deleted on import (`[-key]` in `.reg`), instead of being recreated empty, and
+  the `.bat` deletes a value only if it exists, so a restore prints no errors.
 
 ### Game Mode: what was reproduced and what wasn't
 
@@ -112,6 +116,13 @@ compat parsing, export formats and memory math.
 - The release `.exe` was launched under Wine (Vulkan/lavapipe) and visited every page
   (`TUNEKIT_SHOTS`). No crashes. Display paths were read live. APIs that Wine doesn't implement
   (powrprof, memory-list info, multi-plane overlay caps) show inline errors instead of failing.
-- Not yet run on real Windows hardware, so no writes have been exercised. Test in a VM or on a
-  disposable install first, especially the DX switch, MSI changes and ULPS.
+- Tested on 2026-11-29 in a Windows 11 IoT Enterprise LTSC 2024 VMware VM, from a clean snapshot
+  each time: UAC launch, every page, the graphics fixes on and off (with a restart), MSI, message
+  limit, priority, policy and affinity writes on a USB controller (with a restart), CPU scheduling
+  masks, process priorities, per-user and all-users compatibility entries, power settings, all
+  memory commands and the hotkey, and every export, including restoring from `.reg` and `.bat`.
+  After each run the registry matched the baseline.
+- Not yet run on real hardware, and the VM has no AMD GPU: the AMD page (ULPS, shader cache, DX
+  switch) is untested, and so is the real effect of any GPU fix. Test those on a disposable
+  install first.
 - If it crashes, a dialog appears and details go to `%LOCALAPPDATA%\TuneKit\crash.log`.

@@ -17,6 +17,7 @@ pub fn export(app: &App, f: Format) -> Option<String> {
     Some(export::scheduling(
         s.reserved_cpu_sets,
         s.small_processor_mask,
+        crate::sys::irq::missing_key(KGROUP_PATH).as_deref(),
         f,
     ))
 }
@@ -81,7 +82,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             });
         });
         if let Some(m) = write {
-            if app.report(title, set_mask(path, name, Some(m))) {
+            let r = if name == "SmallProcessorMask" {
+                policy::set_small_processor_mask(Some(m))
+            } else {
+                set_mask(path, name, Some(m))
+            };
+            if app.report(title, r) {
                 if let Some(d) = app.sched.data.ready_mut() {
                     let v = (m != 0).then_some(m);
                     if name == "ReservedCpuSets" {

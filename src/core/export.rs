@@ -71,13 +71,45 @@ fn reg_mask(out: &mut String, name: &str, v: Option<u64>) {
     }
 }
 
+/// Deletes a value only if it exists: a plain `reg delete` prints an error for every
+/// value that is already absent, which makes a successful restore look like a failure.
+fn bat_delete_value(out: &mut String, key: &str, name: &str) {
+    writeln_crlf(
+        out,
+        &format!("reg query \"{key}\" /v {name} >nul 2>&1 && reg delete \"{key}\" /v {name} /f"),
+    );
+}
+
+fn bat_delete_key(out: &mut String, key: &str) {
+    writeln_crlf(
+        out,
+        &format!("reg query \"{key}\" >nul 2>&1 && reg delete \"{key}\" /f"),
+    );
+}
+
+/// `path` itself if it doesn't exist, or the highest of its missing parents, so that a
+/// restore can delete keys created after the export instead of recreating them empty.
+pub fn highest_missing_key(path: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
+    if exists(path) {
+        return None;
+    }
+    let mut missing = path;
+    while let Some((parent, _)) = missing.rsplit_once('\\') {
+        if exists(parent) {
+            break;
+        }
+        missing = parent;
+    }
+    Some(missing.to_string())
+}
+
 fn bat_dword(out: &mut String, key: &str, name: &str, v: Option<u32>) {
     match v {
         Some(v) => writeln_crlf(
             out,
             &format!("reg add \"{key}\" /v {name} /t REG_DWORD /d {v} /f"),
         ),
-        None => writeln_crlf(out, &format!("reg delete \"{key}\" /v {name} /f")),
+        None => bat_delete_value(out, key, name),
     }
 }
 
@@ -90,7 +122,7 @@ fn bat_mask(out: &mut String, key: &str, name: &str, v: Option<u64>) {
                 &format!("reg add \"{key}\" /v {name} /t REG_BINARY /d {hex} /f"),
             );
         }
-        None => writeln_crlf(out, &format!("reg delete \"{key}\" /v {name} /f")),
+        None => bat_delete_value(out, key, name),
     }
 }
 
@@ -106,6 +138,42 @@ pub struct IrqExport {
     pub assignment_set_override: Option<u64>,
     pub msi_supported: Option<u32>,
     pub message_number_limit: Option<u32>,
+    /// Highest missing key on the way to the affinity / MSI key at export time
+    /// (see [`highest_missing_key`]); `None` when the key exists.
+    pub affinity_missing: Option<String>,
+    pub msi_missing: Option<String>,
+}
+
+/// What restoring one device's export does: delete keys that didn't exist at export
+/// time (first, since one can be a parent of the other), then write each remaining
+/// key's values.
+struct IrqRestore<'a> {
+    deletes: Vec<&'a str>,
+    write_affinity: bool,
+    write_msi: bool,
+}
+
+impl IrqExport {
+    fn restore(&self) -> IrqRestore<'_> {
+        // A missing key is deleted only when none of its values is set.
+        let affinity_set = self.device_priority.is_some()
+            || self.device_policy.is_some()
+            || self.assignment_set_override.is_some();
+        let msi_set = self.msi_supported.is_some() || self.message_number_limit.is_some();
+        let aff = self.affinity_missing.as_deref().filter(|_| !affinity_set);
+        let msi = self.msi_missing.as_deref().filter(|_| !msi_set);
+        let mut deletes = Vec::new();
+        for k in [aff, msi].into_iter().flatten() {
+            if !deletes.contains(&k) {
+                deletes.push(k);
+            }
+        }
+        IrqRestore {
+            deletes,
+            write_affinity: aff.is_none(),
+            write_msi: msi.is_none(),
+        }
+    }
 }
 
 pub fn irq(devices: &[IrqExport], f: Format) -> String {
@@ -114,38 +182,55 @@ pub fn irq(devices: &[IrqExport], f: Format) -> String {
         Format::Reg => {
             out.push_str(REG_HEADER);
             for d in devices {
-                writeln_crlf(
-                    &mut out,
-                    &format!("[HKEY_LOCAL_MACHINE\\{}{AFFINITY_SUBPATH}]", d.path),
-                );
-                reg_dword(&mut out, "DevicePriority", d.device_priority);
-                reg_dword(&mut out, "DevicePolicy", d.device_policy);
-                reg_mask(&mut out, "AssignmentSetOverride", d.assignment_set_override);
-                out.push_str("\r\n");
-                writeln_crlf(
-                    &mut out,
-                    &format!("[HKEY_LOCAL_MACHINE\\{}{MSI_SUBPATH}]", d.path),
-                );
-                reg_dword(&mut out, "MSISupported", d.msi_supported);
-                reg_dword(&mut out, "MessageNumberLimit", d.message_number_limit);
-                out.push_str("\r\n");
+                let plan = d.restore();
+                for k in &plan.deletes {
+                    writeln_crlf(&mut out, &format!("[-HKEY_LOCAL_MACHINE\\{k}]"));
+                    out.push_str("\r\n");
+                }
+                if plan.write_affinity {
+                    writeln_crlf(
+                        &mut out,
+                        &format!("[HKEY_LOCAL_MACHINE\\{}{AFFINITY_SUBPATH}]", d.path),
+                    );
+                    reg_dword(&mut out, "DevicePriority", d.device_priority);
+                    reg_dword(&mut out, "DevicePolicy", d.device_policy);
+                    reg_mask(&mut out, "AssignmentSetOverride", d.assignment_set_override);
+                    out.push_str("\r\n");
+                }
+                if plan.write_msi {
+                    writeln_crlf(
+                        &mut out,
+                        &format!("[HKEY_LOCAL_MACHINE\\{}{MSI_SUBPATH}]", d.path),
+                    );
+                    reg_dword(&mut out, "MSISupported", d.msi_supported);
+                    reg_dword(&mut out, "MessageNumberLimit", d.message_number_limit);
+                    out.push_str("\r\n");
+                }
             }
         }
         Format::Bat => {
             out.push_str("@echo off\r\nsetlocal\r\n\r\n");
             for d in devices {
-                let aff = format!("HKLM\\{}{AFFINITY_SUBPATH}", d.path);
-                let msi = format!("HKLM\\{}{MSI_SUBPATH}", d.path);
-                bat_dword(&mut out, &aff, "DevicePriority", d.device_priority);
-                bat_dword(&mut out, &aff, "DevicePolicy", d.device_policy);
-                bat_mask(
-                    &mut out,
-                    &aff,
-                    "AssignmentSetOverride",
-                    d.assignment_set_override,
-                );
-                bat_dword(&mut out, &msi, "MSISupported", d.msi_supported);
-                bat_dword(&mut out, &msi, "MessageNumberLimit", d.message_number_limit);
+                let plan = d.restore();
+                for k in &plan.deletes {
+                    bat_delete_key(&mut out, &format!("HKLM\\{k}"));
+                }
+                if plan.write_affinity {
+                    let aff = format!("HKLM\\{}{AFFINITY_SUBPATH}", d.path);
+                    bat_dword(&mut out, &aff, "DevicePriority", d.device_priority);
+                    bat_dword(&mut out, &aff, "DevicePolicy", d.device_policy);
+                    bat_mask(
+                        &mut out,
+                        &aff,
+                        "AssignmentSetOverride",
+                        d.assignment_set_override,
+                    );
+                }
+                if plan.write_msi {
+                    let msi = format!("HKLM\\{}{MSI_SUBPATH}", d.path);
+                    bat_dword(&mut out, &msi, "MSISupported", d.msi_supported);
+                    bat_dword(&mut out, &msi, "MessageNumberLimit", d.message_number_limit);
+                }
                 out.push_str("\r\n");
             }
             out.push_str("endlocal\r\n");
@@ -197,13 +282,20 @@ pub fn ifeo(entries: &[IfeoExport], f: Format) -> String {
     out
 }
 
+/// `kgroup_missing`: highest missing key on the way to `KGroups\00` at export time.
 pub fn scheduling(
     reserved_cpu_sets: Option<u64>,
     small_processor_mask: Option<u64>,
+    kgroup_missing: Option<&str>,
     f: Format,
 ) -> String {
     let kernel = format!("HKEY_LOCAL_MACHINE\\{KERNEL_PATH}");
     let kgroup = format!("{kernel}\\KGroups\\00");
+    // Restoring "not set" when the key didn't exist deletes the key instead of
+    // creating it empty.
+    let kgroup_delete = kgroup_missing
+        .filter(|_| small_processor_mask.is_none())
+        .map(|k| format!("HKEY_LOCAL_MACHINE\\{k}"));
     let mut out = String::new();
     match f {
         Format::Reg => {
@@ -211,18 +303,26 @@ pub fn scheduling(
             writeln_crlf(&mut out, &format!("[{kernel}]"));
             reg_mask(&mut out, "ReservedCpuSets", reserved_cpu_sets);
             out.push_str("\r\n");
-            writeln_crlf(&mut out, &format!("[{kgroup}]"));
-            reg_mask(&mut out, "SmallProcessorMask", small_processor_mask);
+            match &kgroup_delete {
+                Some(k) => writeln_crlf(&mut out, &format!("[-{k}]")),
+                None => {
+                    writeln_crlf(&mut out, &format!("[{kgroup}]"));
+                    reg_mask(&mut out, "SmallProcessorMask", small_processor_mask);
+                }
+            }
         }
         Format::Bat => {
             out.push_str("@echo off\r\n");
             bat_mask(&mut out, &kernel, "ReservedCpuSets", reserved_cpu_sets);
-            bat_mask(
-                &mut out,
-                &kgroup,
-                "SmallProcessorMask",
-                small_processor_mask,
-            );
+            match &kgroup_delete {
+                Some(k) => bat_delete_key(&mut out, k),
+                None => bat_mask(
+                    &mut out,
+                    &kgroup,
+                    "SmallProcessorMask",
+                    small_processor_mask,
+                ),
+            }
         }
     }
     out
@@ -305,15 +405,92 @@ mod tests {
             }],
             Format::Bat,
         );
-        assert!(s.contains(r#"reg delete "HKLM\P\Device Parameters\Interrupt Management\Affinity Policy" /v DevicePriority /f"#));
+        let aff = r"HKLM\P\Device Parameters\Interrupt Management\Affinity Policy";
+        // Absent values are deleted only if present, so a restore prints no errors.
+        assert!(s.contains(&format!(
+            r#"reg query "{aff}" /v DevicePriority >nul 2>&1 && reg delete "{aff}" /v DevicePriority /f"#
+        )));
         assert!(s.contains("/v MessageNumberLimit /t REG_DWORD /d 4 /f"));
     }
 
     #[test]
+    fn highest_missing_key_walks_up() {
+        let existing = [r"A", r"A\B"];
+        let exists = |p: &str| existing.contains(&p);
+        assert_eq!(highest_missing_key(r"A\B", exists), None);
+        assert_eq!(highest_missing_key(r"A\B\C", exists), Some(r"A\B\C".into()));
+        assert_eq!(
+            highest_missing_key(r"A\B\C\D", exists),
+            Some(r"A\B\C".into())
+        );
+    }
+
+    #[test]
+    fn irq_restore_deletes_keys_that_did_not_exist() {
+        let im = r"P\Device Parameters\Interrupt Management";
+        // Neither key existed: one shared parent is deleted, no empty keys are created.
+        let d = IrqExport {
+            path: "P".into(),
+            affinity_missing: Some(im.into()),
+            msi_missing: Some(im.into()),
+            ..Default::default()
+        };
+        let s = irq(std::slice::from_ref(&d), Format::Reg);
+        assert_eq!(
+            s.matches(&format!("[-HKEY_LOCAL_MACHINE\\{im}]")).count(),
+            1
+        );
+        assert!(!s.contains("Affinity Policy]"));
+        assert!(!s.contains("MessageSignaledInterruptProperties]"));
+        let b = irq(&[d], Format::Bat);
+        assert!(b.contains(&format!(
+            r#"reg query "HKLM\{im}" >nul 2>&1 && reg delete "HKLM\{im}" /f"#
+        )));
+        assert!(!b.contains("reg add"));
+
+        // Affinity key exists, MSI key doesn't: values for one, key delete for the other.
+        let msi = format!(r"{im}\MessageSignaledInterruptProperties");
+        let d = IrqExport {
+            path: "P".into(),
+            msi_missing: Some(msi.clone()),
+            ..Default::default()
+        };
+        let s = irq(&[d], Format::Reg);
+        assert!(s.contains("Affinity Policy]\r\n\"DevicePriority\"=-"));
+        assert!(s.contains(&format!("[-HKEY_LOCAL_MACHINE\\{msi}]")));
+
+        // A set value wins over a missing key, and deletes come before writes.
+        let d = IrqExport {
+            path: "P".into(),
+            device_priority: Some(3),
+            affinity_missing: Some(im.into()),
+            msi_missing: Some(im.into()),
+            ..Default::default()
+        };
+        let s = irq(&[d], Format::Reg);
+        let del = s
+            .find(&format!("[-HKEY_LOCAL_MACHINE\\{im}]"))
+            .expect("delete");
+        let add = s.find("\"DevicePriority\"=dword:00000003").expect("write");
+        assert!(del < add);
+    }
+
+    #[test]
     fn scheduling_bat_hex() {
-        let s = scheduling(Some(0x3), None, Format::Bat);
+        let s = scheduling(Some(0x3), None, None, Format::Bat);
         assert!(s.contains("/v ReservedCpuSets /t REG_BINARY /d 0300000000000000 /f"));
         assert!(s.contains(r#"KGroups\00" /v SmallProcessorMask /f"#));
+    }
+
+    #[test]
+    fn scheduling_restore_deletes_missing_kgroups() {
+        let kg = format!(r"{KERNEL_PATH}\KGroups");
+        let s = scheduling(None, None, Some(&kg), Format::Reg);
+        assert!(s.contains(&format!("[-HKEY_LOCAL_MACHINE\\{kg}]")));
+        assert!(!s.contains("SmallProcessorMask"));
+        // A set mask is written even if the key was missing.
+        let s = scheduling(None, Some(2), Some(&kg), Format::Reg);
+        assert!(s.contains("\"SmallProcessorMask\"=hex:02,00"));
     }
 
     #[test]

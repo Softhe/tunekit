@@ -3,6 +3,7 @@
 use super::devices::{DEVPKEY_PCI_INTERRUPT_MESSAGE_MAX, DEVPKEY_PCI_INTERRUPT_SUPPORT, DevNode};
 use super::registry as reg;
 use crate::core::export::{AFFINITY_SUBPATH, MSI_SUBPATH};
+use crate::core::model::device_display_name;
 pub use crate::core::model::{DEVICE_POLICIES, DEVICE_PRIORITIES, PciDevice};
 use crate::core::tweaks::Root::LocalMachine as HKLM;
 use std::io;
@@ -12,9 +13,9 @@ pub const PCI_ENUM: &str = r"SYSTEM\CurrentControlSet\Enum\PCI";
 const CONFIGFLAG_DISABLED: u32 = 0x1;
 const CONFIGFLAG_REMOVED: u32 = 0x2;
 
-/// `@oem.inf,%desc%;Friendly Name` -> `Friendly Name`
-fn device_desc(raw: &str) -> String {
-    raw.rsplit(';').next().unwrap_or(raw).trim().to_string()
+/// The highest key on the way to `path` (under HKLM) that doesn't exist, if any.
+pub fn missing_key(path: &str) -> Option<String> {
+    crate::core::export::highest_missing_key(path, |p| reg::key_exists(HKLM, p))
 }
 
 pub fn devices() -> io::Result<Vec<PciDevice>> {
@@ -39,7 +40,7 @@ pub fn devices() -> io::Result<Vec<PciDevice>> {
                 .ok()
                 .flatten()
                 .or_else(|| reg::string(HKLM, &path, "DeviceDesc").ok().flatten())
-                .map(|s| device_desc(&s))
+                .map(|s| device_display_name(&s))
                 .unwrap_or_else(|| hw.clone());
             let aff = format!("{path}{AFFINITY_SUBPATH}");
             let msi = format!("{path}{MSI_SUBPATH}");

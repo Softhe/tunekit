@@ -26,10 +26,16 @@ pub struct State {
 
 pub fn export(app: &App, f: Format) -> Option<String> {
     let devs = app.irq.data.ready()?;
-    Some(export::irq(
-        &devs.iter().map(PciDevice::export).collect::<Vec<_>>(),
-        f,
-    ))
+    // Checked now rather than at load time: writes since then may have created keys.
+    let entries: Vec<_> = devs
+        .iter()
+        .map(|d| export::IrqExport {
+            affinity_missing: irq::missing_key(&d.affinity_path()),
+            msi_missing: irq::missing_key(&d.msi_path()),
+            ..d.export()
+        })
+        .collect();
+    Some(export::irq(&entries, f))
 }
 
 fn matches(d: &PciDevice, scope: Scope, filter: &str) -> bool {
