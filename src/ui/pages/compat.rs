@@ -1,0 +1,209 @@
+use super::{App, Loaded, ToastKind, with_data};
+use crate::core::compat::{GROUPS, Layers};
+use crate::core::export::{self, Format};
+use crate::core::tweaks::Root;
+use crate::sys::policy::{self, CompatEntry};
+use crate::ui::theme::*;
+use crate::ui::{Confirm, widgets};
+use egui::RichText;
+
+#[derive(Default)]
+pub struct State {
+    pub data: Loaded<Vec<CompatEntry>>,
+    all_users: bool,
+}
+
+pub fn export(app: &App, f: Format) -> Option<String> {
+    let entries = app.compat.data.ready()?;
+    let hive = |r: Root| -> Vec<(String, String)> {
+        entries
+            .iter()
+            .filter(|e| e.root == r)
+            .map(|e| (e.program.clone(), e.layers.to_value()))
+            .collect()
+    };
+    Some(export::compat(
+        &[
+            (Root::LocalMachine.reg_name(), hive(Root::LocalMachine)),
+            (Root::CurrentUser.reg_name(), hive(Root::CurrentUser)),
+        ],
+        f,
+    ))
+}
+
+pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    if !with_data(
+        ui,
+        "compatibility settings",
+        &mut app.compat.data,
+        policy::compat_entries,
+    ) {
+        return;
+    }
+
+    widgets::section(
+        ui,
+        "Add a program",
+        "Pick an executable to configure the same options as its Properties > Compatibility tab.",
+        |ui| {
+            ui.horizontal(|ui| {
+                if widgets::primary_button(ui, "Choose program…").clicked() {
+                    if let Some(path) = crate::sys::shell::pick_program_dialog() {
+                        add(app, path.to_string_lossy().into_owned());
+                    }
+                }
+                ui.checkbox(&mut app.compat.all_users, "For all users");
+            });
+        },
+    );
+
+    let entries = app.compat.data.ready().cloned().unwrap_or_default();
+    if entries.is_empty() {
+        widgets::empty_state(
+            ui,
+            "No compatibility settings",
+            "No program has compatibility layers set.",
+        );
+        return;
+    }
+
+    let mut write: Option<(usize, Layers)> = None;
+    let mut remove = None;
+    for (i, e) in entries.iter().enumerate() {
+        widgets::card(ui, |ui| {
+            let file = e.program.rsplit('\\').next().unwrap_or(&e.program);
+            let header = egui::CollapsingHeader::new("Options").id_salt(("compat", i));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(file).size(15.5).strong());
+                widgets::pill(
+                    ui,
+                    if e.root == Root::LocalMachine {
+                        "All users"
+                    } else {
+                        "Current user"
+                    },
+                    MUTED,
+                );
+                let active = e.layers.selected.iter().flatten().count();
+                if active > 0 {
+                    widgets::pill(ui, &format!("{active} option(s)"), ACCENT);
+                }
+            });
+            ui.label(RichText::new(&e.program).small().color(FAINT));
+            header.show(ui, |ui| {
+                let mut layers = e.layers.clone();
+                let mut changed = false;
+                egui::Grid::new(("cg", i))
+                    .num_columns(2)
+                    .spacing([20.0, 8.0])
+                    .show(ui, |ui| {
+                        for (gi, g) in GROUPS.iter().enumerate() {
+                            ui.label(g.label);
+                            if g.options.len() == 1 {
+                                let mut on = layers.selected[gi].is_some();
+                                if widgets::toggle(ui, &mut on, true).changed() {
+                                    layers.selected[gi] = on.then_some(g.options[0].0);
+                                    changed = true;
+                                }
+                            } else {
+                                let cur = layers.selected[gi];
+                                let text = cur
+                                    .and_then(|f| g.options.iter().find(|o| o.0 == f))
+                                    .map_or("Off", |o| o.1);
+                                let mut sel = cur;
+                                egui::ComboBox::from_id_salt(("cc", i, gi))
+                                    .width(200.0)
+                                    .selected_text(text)
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut sel, None, "Off");
+                                        for (flag, label) in g.options {
+                                            ui.selectable_value(&mut sel, Some(*flag), *label);
+                                        }
+                                    });
+                                if sel != cur {
+                                    layers.selected[gi] = sel;
+                                    changed = true;
+                                }
+                            }
+                            ui.end_row();
+                        }
+                    });
+                if !layers.extra.is_empty() {
+                    ui.label(
+                        RichText::new(format!(
+                            "Other flags kept as-is: {}",
+                            layers.extra.join(" ")
+                        ))
+                        .small()
+                        .color(FAINT),
+                    );
+                }
+                ui.add_space(6.0);
+                if ui
+                    .button(RichText::new("Remove entry").color(DANGER))
+                    .clicked()
+                {
+                    remove = Some(e.clone());
+                }
+                if changed {
+                    // The Properties dialog always writes a leading "~".
+                    layers.tilde = true;
+                    write = Some((i, layers));
+                }
+            });
+        });
+        ui.add_space(10.0);
+    }
+
+    if let Some((i, layers)) = write {
+        let mut e = entries[i].clone();
+        e.layers = layers;
+        if app.report(&e.program, policy::write_compat(&e)) {
+            if let Some(slot) = app.compat.data.ready_mut().and_then(|l| l.get_mut(i)) {
+                *slot = e;
+            }
+        }
+    }
+    if let Some(e) = remove {
+        app.ask(Confirm {
+            title: "Remove compatibility settings?".into(),
+            body: format!("All compatibility options for {} are cleared.", e.program),
+            confirm: "Remove".into(),
+            danger: true,
+            action: Box::new(move |app, _| {
+                if app.report(&e.program, policy::delete_compat(&e)) {
+                    if let Some(l) = app.compat.data.ready_mut() {
+                        l.retain(|x| !(x.program == e.program && x.root == e.root));
+                    }
+                }
+            }),
+        });
+    }
+}
+
+fn add(app: &mut App, program: String) {
+    let root = if app.compat.all_users {
+        Root::LocalMachine
+    } else {
+        Root::CurrentUser
+    };
+    if app.compat.data.ready().is_some_and(|l| {
+        l.iter()
+            .any(|e| e.root == root && e.program.eq_ignore_ascii_case(&program))
+    }) {
+        app.toast(ToastKind::Info, "That program is already listed");
+        return;
+    }
+    let mut layers = Layers::parse("");
+    layers.tilde = true;
+    let e = CompatEntry {
+        root,
+        program,
+        layers,
+    };
+    if app.report(&e.program, policy::write_compat(&e)) {
+        if let Some(l) = app.compat.data.ready_mut() {
+            l.push(e);
+        }
+    }
+}

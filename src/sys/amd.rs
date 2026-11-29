@@ -1,0 +1,225 @@
+//! AMD driver settings stored in display class profiles: ULPS, shader cache and
+//! D3D UMD selection, plus the legacy RadeonSettings.exe conflict.
+
+use super::devices::DISPLAY_CLASS_KEY;
+use super::registry as reg;
+use crate::core::dx::{self, Bitness, DxProfile};
+pub use crate::core::model::{DxStatus, ShaderCacheStatus, UlpsState};
+use crate::core::shader_cache::{self, ShaderCache, Stored};
+use crate::core::tweaks::Root::LocalMachine as HKLM;
+use std::io;
+use std::path::Path;
+use winreg::enums::{REG_BINARY, REG_SZ};
+
+const CLASS_GUID_PATH: &str = r"Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+/// AMD writes some settings to both control sets; CurrentControlSet usually
+/// aliases ControlSet001 but not always (e.g. after last-known-good boots).
+const CONTROL_SETS: [&str; 2] = [r"SYSTEM\CurrentControlSet", r"SYSTEM\ControlSet001"];
+
+/// Full registry paths of AMD class profiles (`...\Class\{guid}\0000`).
+pub fn amd_profiles(all_control_sets: bool) -> Vec<String> {
+    let sets = if all_control_sets {
+        &CONTROL_SETS[..]
+    } else {
+        &CONTROL_SETS[..1]
+    };
+    let mut out = Vec::new();
+    for set in sets {
+        let base = format!(r"{set}\{CLASS_GUID_PATH}");
+        for sub in reg::subkeys(HKLM, &base).unwrap_or_default() {
+            if sub.len() != 4 || !sub.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            let path = format!(r"{base}\{sub}");
+            if is_amd_profile(&path) {
+                out.push(path);
+            }
+        }
+    }
+    out
+}
+
+fn is_amd_profile(path: &str) -> bool {
+    let matching = reg::string(HKLM, path, "MatchingDeviceId")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let provider = reg::string(HKLM, path, "ProviderName")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let matching = matching.to_ascii_lowercase();
+    let provider = provider.to_ascii_lowercase();
+    let amd = matching.contains("ven_1002")
+        || provider.contains("advanced micro devices")
+        || provider.starts_with("amd")
+        || provider.starts_with("ati");
+    amd && reg::key_exists(HKLM, &format!(r"{path}\UMD"))
+}
+
+// ---------------------------------------------------------------- ULPS
+
+pub fn ulps_state() -> UlpsState {
+    let values: Vec<u32> = amd_profiles(true)
+        .iter()
+        .filter_map(|p| reg::dword(HKLM, p, "EnableUlps").ok().flatten())
+        .collect();
+    if values.is_empty() {
+        UlpsState::NotApplicable
+    } else if values.contains(&0) {
+        UlpsState::Disabled
+    } else {
+        UlpsState::Enabled
+    }
+}
+
+/// Writes EnableUlps (and the EnableUlps_NA string mirror AMD uses to restore it)
+/// only where the driver already defines them.
+pub fn set_ulps(enabled: bool) -> io::Result<usize> {
+    let mut changed = 0;
+    let mut last_err = None;
+    for p in amd_profiles(true) {
+        if reg::raw(HKLM, &p, "EnableUlps")?.is_some() {
+            match reg::set_dword(HKLM, &p, "EnableUlps", u32::from(enabled)) {
+                Ok(()) => changed += 1,
+                Err(e) => last_err = Some(e),
+            }
+        }
+        if reg::raw(HKLM, &p, "EnableUlps_NA")?.is_some() {
+            if let Err(e) =
+                reg::set_string(HKLM, &p, "EnableUlps_NA", if enabled { "1" } else { "0" })
+            {
+                last_err = Some(e);
+            }
+        }
+    }
+    match (changed, last_err) {
+        (0, Some(e)) => Err(e),
+        _ => Ok(changed),
+    }
+}
+
+// ---------------------------------------------------------- Shader cache
+
+fn stored(path: &str) -> io::Result<Stored> {
+    Ok(
+        match reg::raw(HKLM, &format!(r"{path}\UMD"), "ShaderCache")? {
+            None => Stored::Missing,
+            Some(v) if v.vtype == REG_BINARY => Stored::Binary(v.bytes.into_owned()),
+            Some(v) if v.vtype == REG_SZ => Stored::String(reg::decode_sz(&v.bytes)),
+            Some(v) => Stored::Other {
+                reg_type: v.vtype as u32,
+            },
+        },
+    )
+}
+
+pub fn shader_cache_status() -> io::Result<Option<ShaderCacheStatus>> {
+    let profiles = amd_profiles(true);
+    let Some(first) = profiles.first() else {
+        return Ok(None);
+    };
+    Ok(Some(ShaderCacheStatus {
+        profiles: profiles.len(),
+        current: shader_cache::decode(&stored(first)?),
+    }))
+}
+
+pub fn set_shader_cache(mode: ShaderCache) -> io::Result<()> {
+    for p in amd_profiles(true) {
+        let umd = format!(r"{p}\UMD");
+        match shader_cache::encode(mode, &stored(&p)?) {
+            Stored::String(s) => reg::set_string(HKLM, &umd, "ShaderCache", &s)?,
+            Stored::Binary(b) => reg::set_binary(HKLM, &umd, "ShaderCache", &b)?,
+            _ => unreachable!(),
+        }
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------ DX / Navi
+
+fn vendor_names(path: &str) -> Option<(Vec<String>, Vec<String>)> {
+    let x64 = reg::multi_string(HKLM, path, "D3DVendorName")
+        .ok()
+        .flatten()?;
+    let x86 = reg::multi_string(HKLM, path, "D3DVendorNameWow")
+        .ok()
+        .flatten()?;
+    Some((x64, x86))
+}
+
+fn exists(p: &Path) -> bool {
+    p.is_file()
+}
+
+pub fn dx_status() -> Option<DxStatus> {
+    let profiles: Vec<String> = amd_profiles(false)
+        .into_iter()
+        .filter(|p| vendor_names(p).is_some_and(|(a, b)| a.len() >= 4 && b.len() >= 4))
+        .collect();
+    let (x64, x86) = vendor_names(profiles.first()?)?;
+    Some(DxStatus {
+        current: dx::detect(&x64, &x86),
+        available: dx::availability(&x64, &x86, exists),
+        profiles,
+    })
+}
+
+/// Applies `target` to every AMD profile. Returns the class profile indices
+/// (`0000`, ...) that changed so the caller can restart those adapters.
+pub fn set_dx_profile(target: DxProfile) -> io::Result<Vec<String>> {
+    let mut changed = Vec::new();
+    for p in dx_status().map(|s| s.profiles).unwrap_or_default() {
+        let Some((x64, x86)) = vendor_names(&p) else {
+            continue;
+        };
+        let (Some(n64), Some(n86)) = (
+            dx::rewrite(&x64, Bitness::X64, target, exists),
+            dx::rewrite(&x86, Bitness::X86, target, exists),
+        ) else {
+            continue;
+        };
+        if n64 == x64 && n86 == x86 {
+            continue;
+        }
+        reg::set_multi_string(HKLM, &p, "D3DVendorNameWow", &n86)?;
+        reg::set_multi_string(HKLM, &p, "D3DVendorName", &n64)?;
+        if let Some((_, idx)) = p.rsplit_once('\\') {
+            changed.push(idx.to_string());
+        }
+    }
+    Ok(changed)
+}
+
+/// The class profile path for a `{guid}\NNNN` driver key in CurrentControlSet.
+pub fn profile_path(driver_key: &str) -> Option<String> {
+    driver_key
+        .rsplit_once('\\')
+        .map(|(_, idx)| format!(r"{DISPLAY_CLASS_KEY}\{idx}"))
+}
+
+// ---------------------------------------------------- RadeonSettings conflict
+
+const CNEXT: &str = r"C:\Program Files\AMD\CNext\CNext";
+
+/// True if both modern RadeonSoftware.exe and the legacy RadeonSettings.exe are
+/// installed; the old panel fights Adrenalin over registry values.
+pub fn legacy_radeon_settings_present() -> bool {
+    Path::new(CNEXT).join("RadeonSoftware.exe").is_file()
+        && Path::new(CNEXT).join("RadeonSettings.exe").is_file()
+}
+
+/// Stops the legacy panel and renames it to `.bak`.
+pub fn neutralize_legacy_radeon_settings() -> io::Result<()> {
+    let old = Path::new(CNEXT).join("RadeonSettings.exe");
+    let backup = Path::new(CNEXT).join("RadeonSettings.exe.bak");
+    if backup.exists() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} already exists; remove it first", backup.display()),
+        ));
+    }
+    super::shell::kill_process_by_name("RadeonSettings.exe");
+    std::fs::rename(old, backup)
+}

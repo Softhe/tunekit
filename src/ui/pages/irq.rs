@@ -1,0 +1,330 @@
+use super::{App, Loaded, with_data};
+use crate::core::export::{self, Format};
+use crate::sys::irq::{self, DEVICE_POLICIES, DEVICE_PRIORITIES, PciDevice};
+use crate::sys::policy::processor_count;
+use crate::ui::theme::*;
+use crate::ui::widgets;
+use egui::RichText;
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    #[default]
+    All,
+    MsiCapable,
+    Audio,
+    Graphics,
+}
+
+#[derive(Default)]
+pub struct State {
+    pub data: Loaded<Vec<PciDevice>>,
+    filter: String,
+    scope: Scope,
+    /// Device index whose affinity mask is being edited.
+    affinity: Option<usize>,
+}
+
+pub fn export(app: &App, f: Format) -> Option<String> {
+    let devs = app.irq.data.ready()?;
+    Some(export::irq(
+        &devs.iter().map(PciDevice::export).collect::<Vec<_>>(),
+        f,
+    ))
+}
+
+fn matches(d: &PciDevice, scope: Scope, filter: &str) -> bool {
+    let scope_ok = match scope {
+        Scope::All => true,
+        Scope::MsiCapable => d.interrupt_support.is_some_and(|v| v & 0b110 != 0),
+        Scope::Audio => d.service.eq_ignore_ascii_case("HDAudBus"),
+        Scope::Graphics => {
+            let s = d.service.to_ascii_lowercase();
+            ["amdkmdag", "nvlddmkm", "igfx", "amdwddmg", "basicdisplay"]
+                .iter()
+                .any(|n| s.contains(n))
+        }
+    };
+    let f = filter.trim().to_lowercase();
+    scope_ok
+        && (f.is_empty()
+            || d.name.to_lowercase().contains(&f)
+            || d.service.to_lowercase().contains(&f)
+            || d.hardware_key.to_lowercase().contains(&f))
+}
+
+pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    if !with_data(ui, "PCI devices", &mut app.irq.data, irq::devices) {
+        return;
+    }
+
+    widgets::notice(
+        ui,
+        "Changes here apply after a restart. Forcing MSI on a device whose driver doesn't support it can \
+         prevent Windows from booting; export a .reg backup first. HD Audio controllers (HDAudBus) with MSI \
+         on are a common fix for audio-related BSODs and latency.",
+    );
+    ui.add_space(12.0);
+
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut app.irq.filter)
+                .hint_text("Filter by name, service or ID")
+                .desired_width(280.0),
+        );
+        for (s, label) in [
+            (Scope::All, "All"),
+            (Scope::MsiCapable, "MSI capable"),
+            (Scope::Graphics, "Graphics"),
+            (Scope::Audio, "HD Audio"),
+        ] {
+            ui.selectable_value(&mut app.irq.scope, s, label);
+        }
+    });
+    ui.add_space(8.0);
+
+    let (scope, filter) = (app.irq.scope, app.irq.filter.clone());
+    let mut writes: Vec<(usize, Write)> = Vec::new();
+    let devices = app.irq.data.ready().cloned().unwrap_or_default();
+
+    widgets::card(ui, |ui| {
+        egui::ScrollArea::horizontal().show(ui, |ui| {
+            egui::Grid::new("irq_grid")
+                .num_columns(6)
+                .striped(true)
+                .spacing([14.0, 10.0])
+                .min_col_width(60.0)
+                .show(ui, |ui| {
+                    for h in [
+                        "Device",
+                        "MSI",
+                        "Message limit",
+                        "Priority",
+                        "Policy",
+                        "Affinity",
+                    ] {
+                        ui.label(RichText::new(h).small().color(FAINT));
+                    }
+                    ui.end_row();
+                    let mut shown = 0;
+                    for (i, d) in devices
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, d)| matches(d, scope, &filter))
+                    {
+                        shown += 1;
+                        ui.vertical(|ui| {
+                            ui.set_max_width(235.0);
+                            ui.add(egui::Label::new(RichText::new(&d.name)).truncate())
+                                .on_hover_text(&d.instance_id);
+                            let svc = if d.service.is_empty() {
+                                "no driver"
+                            } else {
+                                d.service.as_str()
+                            };
+                            ui.label(
+                                RichText::new(format!("{svc} · {}", d.interrupt_support_label()))
+                                    .small()
+                                    .color(FAINT),
+                            );
+                        });
+
+                        let mut msi = d.msi_supported;
+                        if widgets::opt_combo(
+                            ui,
+                            ("msi", i),
+                            &mut msi,
+                            &[(1, "On"), (0, "Off")],
+                            80.0,
+                        ) {
+                            writes.push((i, Write::Msi(msi)));
+                        }
+
+                        ui.horizontal(|ui| {
+                            let mut has = d.message_number_limit.is_some();
+                            let mut v = d.message_number_limit.unwrap_or(1);
+                            let max = d.max_message_limit.unwrap_or(2048).max(1);
+                            if ui
+                                .checkbox(&mut has, "")
+                                .on_hover_text("Override the message count")
+                                .changed()
+                            {
+                                writes.push((i, Write::Limit(has.then_some(v.min(max)))));
+                            }
+                            // Never clamp the stored value while drawing: DragValue would
+                            // report that as a change and the limit would be rewritten
+                            // just by opening this page.
+                            let r = ui.add_enabled(
+                                has,
+                                egui::DragValue::new(&mut v)
+                                    .range(1..=max)
+                                    .clamp_existing_to_range(false),
+                            );
+                            if has && r.changed() && d.message_number_limit != Some(v) {
+                                writes.push((i, Write::Limit(Some(v.clamp(1, max)))));
+                            }
+                            if let Some(m) = d.max_message_limit {
+                                let over = d.message_number_limit.is_some_and(|v| v > m);
+                                let label = ui.label(
+                                    RichText::new(format!("/ {m}")).small().color(if over {
+                                        WARN
+                                    } else {
+                                        FAINT
+                                    }),
+                                );
+                                if over {
+                                    label.on_hover_text(
+                                        "The stored limit is above the maximum this device \
+                                         reports. TuneKit leaves it unchanged unless you edit it.",
+                                    );
+                                }
+                            }
+                        });
+
+                        let mut prio = d.device_priority;
+                        if widgets::opt_combo(ui, ("prio", i), &mut prio, DEVICE_PRIORITIES, 100.0)
+                        {
+                            writes.push((i, Write::Priority(prio)));
+                        }
+                        let mut pol = d.device_policy;
+                        if widgets::opt_combo(ui, ("pol", i), &mut pol, DEVICE_POLICIES, 170.0) {
+                            writes.push((i, Write::Policy(pol)));
+                        }
+                        let label = match d.assignment_set_override {
+                            Some(m) if m != 0 => format!("CPU {}", cpu_list(m)),
+                            _ => "Any CPU".into(),
+                        };
+                        let resp = ui.button(label);
+                        let resp = if d.device_policy == Some(4) {
+                            resp
+                        } else {
+                            resp.on_hover_text("Only used when Policy is \"Specified processors\"")
+                        };
+                        if resp.clicked() {
+                            app.irq.affinity = Some(i);
+                        }
+                        ui.end_row();
+                    }
+                    if shown == 0 {
+                        ui.label(RichText::new("No devices match the filter.").color(MUTED));
+                        ui.end_row();
+                    }
+                });
+        });
+    });
+
+    affinity_dialog(app, ui, &mut writes);
+
+    for (i, w) in writes {
+        apply(app, i, w);
+    }
+}
+
+enum Write {
+    Msi(Option<u32>),
+    Limit(Option<u32>),
+    Priority(Option<u32>),
+    Policy(Option<u32>),
+    Mask(Option<u64>),
+}
+
+fn apply(app: &mut App, i: usize, w: Write) {
+    let Some(d) = app.irq.data.ready().and_then(|v| v.get(i)).cloned() else {
+        return;
+    };
+    let r = match &w {
+        Write::Msi(v) => irq::set_optional_dword(&d.msi_path(), "MSISupported", *v),
+        Write::Limit(v) => irq::set_optional_dword(&d.msi_path(), "MessageNumberLimit", *v),
+        Write::Priority(v) => irq::set_optional_dword(&d.affinity_path(), "DevicePriority", *v),
+        Write::Policy(v) => irq::set_optional_dword(&d.affinity_path(), "DevicePolicy", *v),
+        Write::Mask(m) => irq::set_mask(&d.affinity_path(), "AssignmentSetOverride", *m),
+    };
+    if !app.report(&d.name, r) {
+        return;
+    }
+    if let Some(d) = app.irq.data.ready_mut().and_then(|v| v.get_mut(i)) {
+        match w {
+            Write::Msi(v) => d.msi_supported = v,
+            Write::Limit(v) => d.message_number_limit = v,
+            Write::Priority(v) => d.device_priority = v,
+            Write::Policy(v) => d.device_policy = v,
+            Write::Mask(m) => d.assignment_set_override = m.filter(|m| *m != 0),
+        }
+    }
+    app.needs_reboot("Interrupt settings");
+}
+
+pub fn cpu_list(mask: u64) -> String {
+    let cpus: Vec<String> = (0..64)
+        .filter(|b| mask & (1 << b) != 0)
+        .map(|b| b.to_string())
+        .collect();
+    if cpus.len() > 6 {
+        format!("{} CPUs", cpus.len())
+    } else {
+        cpus.join(", ")
+    }
+}
+
+/// Grid of CPU chips editing a bitmask. Returns true if changed.
+pub fn cpu_chips(ui: &mut egui::Ui, mask: &mut u64, cpus: u32) -> bool {
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        for c in 0..cpus {
+            let bit = 1u64 << c;
+            let on = *mask & bit != 0;
+            if widgets::chip(ui, on, &c.to_string()).clicked() {
+                *mask ^= bit;
+                changed = true;
+            }
+        }
+    });
+    changed
+}
+
+fn affinity_dialog(app: &mut App, ui: &mut egui::Ui, writes: &mut Vec<(usize, Write)>) {
+    let Some(i) = app.irq.affinity else { return };
+    let Some(d) = app.irq.data.ready().and_then(|v| v.get(i)).cloned() else {
+        app.irq.affinity = None;
+        return;
+    };
+    let cpus = processor_count();
+    let mut mask = d.assignment_set_override.unwrap_or(0);
+    let mut close = false;
+    egui::Modal::new(egui::Id::unique("affinity")).show(ui.ctx(), |ui| {
+        ui.set_width(460.0);
+        ui.label(RichText::new("Interrupt affinity").size(18.0).strong());
+        ui.label(RichText::new(&d.name).color(MUTED));
+        ui.add_space(8.0);
+        if d.device_policy != Some(4) {
+            widgets::notice(
+                ui,
+                "This mask is only used when Policy is set to \"Specified processors\".",
+            );
+            ui.add_space(8.0);
+        }
+        if cpu_chips(ui, &mut mask, cpus) {
+            writes.push((i, Write::Mask(Some(mask))));
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if ui.button("All").clicked() {
+                let all = if cpus >= 64 {
+                    u64::MAX
+                } else {
+                    (1u64 << cpus) - 1
+                };
+                writes.push((i, Write::Mask(Some(all))));
+            }
+            if ui.button("None").clicked() {
+                writes.push((i, Write::Mask(None)));
+            }
+            ui.add_space(ui.available_width() - 70.0);
+            if widgets::primary_button(ui, "Done").clicked() {
+                close = true;
+            }
+        });
+    });
+    if close || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        app.irq.affinity = None;
+    }
+}

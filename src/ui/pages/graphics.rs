@@ -1,0 +1,133 @@
+use super::{App, Loaded, with_data};
+use crate::core::tweaks::{self, Category, TOGGLES};
+use crate::sys;
+use crate::ui::theme::*;
+use crate::ui::widgets;
+
+pub struct Data {
+    /// Aligned with [`TOGGLES`]; `None` if unreadable.
+    pub toggles: Vec<Option<bool>>,
+    pub tdr_level: usize,
+}
+
+#[derive(Default)]
+pub struct State {
+    pub data: Loaded<Data>,
+}
+
+pub fn load() -> std::io::Result<Data> {
+    Ok(Data {
+        toggles: TOGGLES.iter().map(|t| sys::toggle_state(t).ok()).collect(),
+        tdr_level: sys::tdr_level().unwrap_or(0),
+    })
+}
+
+const GROUPS: &[(Category, &str, &str)] = &[
+    (
+        Category::Desktop,
+        "Desktop compositor",
+        "Multi-plane overlays let the GPU scan out windows directly. On many recent GPUs they cause flicker, alt-tab stutter and driver hangs.",
+    ),
+    (
+        Category::Driver,
+        "Driver behaviour",
+        "Scheduling and timeout detection settings for the graphics kernel.",
+    ),
+    (
+        Category::Gaming,
+        "Games",
+        "Per-user fullscreen behaviour. Takes effect the next time a game starts.",
+    ),
+];
+
+pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    if !with_data(ui, "graphics settings", &mut app.graphics.data, load) {
+        return;
+    }
+    for (cat, title, caption) in GROUPS {
+        widgets::section(ui, title, caption, |ui| {
+            let mut first = true;
+            for (i, t) in TOGGLES
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.category == *cat)
+            {
+                if !first {
+                    widgets::separator(ui);
+                }
+                first = false;
+                toggle_row(app, ui, i, t);
+            }
+            if *cat == Category::Driver {
+                widgets::separator(ui);
+                tdr_level_row(app, ui);
+            }
+        });
+    }
+}
+
+fn toggle_row(app: &mut App, ui: &mut egui::Ui, i: usize, t: &'static tweaks::Toggle) {
+    let state = app.graphics.data.ready().and_then(|d| d.toggles[i]);
+    let disable_overlays_on = app
+        .graphics
+        .data
+        .ready()
+        .and_then(|d| {
+            d.toggles[TOGGLES
+                .iter()
+                .position(|x| x.id == "disable_overlays")
+                .unwrap_or(0)]
+        })
+        .unwrap_or(false);
+    let mut badges: Vec<(&str, egui::Color32)> = Vec::new();
+    if t.needs_reboot {
+        badges.push(("restart", MUTED));
+    }
+    if state.is_none() {
+        badges.push(("unreadable", DANGER));
+    }
+    if disable_overlays_on && matches!(t.id, "mpo" | "overlay_min_fps") {
+        badges.push(("redundant", WARN));
+    }
+    let mut on = state.unwrap_or(false);
+    let changed = widgets::row(ui, t.title, t.summary, &badges, |ui| {
+        widgets::help(ui, t.wiki);
+        widgets::toggle(ui, &mut on, state.is_some()).changed()
+    });
+    if changed && app.report(t.title, sys::set_toggle(t, on)) {
+        if let Some(d) = app.graphics.data.ready_mut() {
+            d.toggles[i] = Some(on);
+        }
+        if t.needs_reboot {
+            app.needs_reboot(t.title);
+        }
+    }
+}
+
+fn tdr_level_row(app: &mut App, ui: &mut egui::Ui) {
+    let current = app.graphics.data.ready().map_or(0, |d| d.tdr_level);
+    let mut sel = current;
+    widgets::row(
+        ui,
+        "GPU timeout detection level",
+        "What Windows does when the GPU stops responding (TdrLevel). Leave on default unless you're diagnosing TDR crashes.",
+        &[("restart", MUTED)],
+        |ui| {
+            widgets::help(ui, tweaks::TDR_LEVEL_WIKI);
+            egui::ComboBox::from_id_salt("tdr_level")
+                .width(190.0)
+                .selected_text(tweaks::TDR_LEVELS[current].0)
+                .show_ui(ui, |ui| {
+                    for (i, (label, _)) in tweaks::TDR_LEVELS.iter().enumerate() {
+                        ui.selectable_value(&mut sel, i, *label);
+                    }
+                });
+        },
+    );
+    if sel != current && app.report("TDR level", sys::set_tdr_level(sel)) {
+        if let Some(d) = app.graphics.data.ready_mut() {
+            d.tdr_level = sel;
+        }
+        app.needs_reboot("TDR level");
+    }
+}

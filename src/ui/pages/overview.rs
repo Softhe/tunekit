@@ -1,0 +1,147 @@
+use super::{App, Page, graphics};
+use crate::core::gpu::{Adapter, Vendor};
+use crate::core::tweaks::TOGGLES;
+use crate::sys;
+use crate::ui::theme::*;
+use crate::ui::{Loaded, widgets};
+use egui::RichText;
+
+pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    match &app.gpus {
+        Loaded::Ready(_) => {}
+        Loaded::Failed(e) => {
+            widgets::error_box(ui, &format!("Could not enumerate display adapters: {e}"));
+            return;
+        }
+        _ => {
+            widgets::loading(ui, "graphics adapters");
+            return;
+        }
+    }
+    let gpus = app.gpus.ready().expect("checked above").clone();
+
+    if gpus.adapters.is_empty() {
+        widgets::empty_state(
+            ui,
+            "No display adapters found",
+            "Windows reported no present display devices.",
+        );
+    }
+    for (i, a) in gpus.adapters.iter().enumerate() {
+        adapter_card(ui, a, gpus.primary == Some(i));
+        ui.add_space(12.0);
+    }
+
+    ui.horizontal(|ui| {
+        if let Some(url) = gpus.download_vendor().and_then(Vendor::driver_url) {
+            let v = gpus.download_vendor().map_or("", Vendor::label);
+            if widgets::primary_button(ui, &format!("Get latest {v} drivers")).clicked() {
+                sys::shell::open_url(url);
+            }
+        }
+        if ui.button("Troubleshooting guide").clicked() {
+            sys::shell::open_url(
+                "https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki/Still-getting-issues%3F",
+            );
+        }
+    });
+    ui.add_space(16.0);
+
+    // Fix status summary.
+    app.graphics.data.ensure(ui.ctx(), graphics::load);
+    app.graphics.data.poll();
+    widgets::section(
+        ui,
+        "Fix status",
+        "Current state of the graphics fixes. Open Graphics fixes to change them.",
+        |ui| {
+            let Some(d) = app.graphics.data.ready() else {
+                ui.spinner();
+                return;
+            };
+            egui::Grid::new("fix_status")
+                .num_columns(2)
+                .spacing([24.0, 8.0])
+                .show(ui, |ui| {
+                    for (t, s) in TOGGLES.iter().zip(&d.toggles) {
+                        ui.label(t.title);
+                        match s {
+                            Some(true) => widgets::pill(ui, "Applied", OK),
+                            Some(false) => widgets::pill(ui, "Windows default", FAINT),
+                            None => widgets::pill(ui, "Unreadable", DANGER),
+                        };
+                        ui.end_row();
+                    }
+                });
+            ui.add_space(8.0);
+            if ui.button("Open Graphics fixes").clicked() {
+                app.page = Page::Graphics;
+            }
+        },
+    );
+
+    if gpus.has_amd() {
+        widgets::section(
+            ui,
+            "AMD Radeon detected",
+            "ULPS, shader cache and DX9/DX11 driver selection are available.",
+            |ui| {
+                if ui.button("Open AMD driver settings").clicked() {
+                    app.page = Page::Amd;
+                }
+            },
+        );
+    }
+}
+
+fn adapter_card(ui: &mut egui::Ui, a: &Adapter, primary: bool) {
+    widgets::card(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&a.facts.name).size(17.0).strong());
+            if primary {
+                widgets::pill(ui, "Primary", ACCENT);
+            }
+            widgets::pill(ui, a.vendor.label(), vendor_color(a.vendor));
+            // A virtual vendor already says "Virtual"; don't repeat it as the kind.
+            if a.vendor.label() != a.kind_label() {
+                widgets::pill(ui, a.kind_label(), MUTED);
+            }
+            if !a.enabled {
+                widgets::pill(
+                    ui,
+                    &format!("Problem code {}", a.facts.problem_code),
+                    DANGER,
+                );
+            }
+        });
+        ui.add_space(6.0);
+        egui::Grid::new(("adapter", &a.facts.instance_id))
+            .num_columns(2)
+            .spacing([24.0, 4.0])
+            .show(ui, |ui| {
+                widgets::kv(ui, "Driver version", &a.facts.driver_version);
+                if a.facts.memory_bytes > 0 {
+                    widgets::kv(
+                        ui,
+                        "Dedicated memory",
+                        crate::core::memory::format_bytes(a.facts.memory_bytes),
+                    );
+                }
+                if let (Some(v), Some(d)) = (a.vendor_id, a.device_id) {
+                    widgets::kv(ui, "PCI ID", format!("{v:04X}:{d:04X}"));
+                }
+                ui.label(RichText::new("Instance").color(MUTED));
+                ui.label(RichText::new(&a.facts.instance_id).small().color(FAINT));
+                ui.end_row();
+            });
+    });
+}
+
+fn vendor_color(v: Vendor) -> egui::Color32 {
+    match v {
+        Vendor::Amd => egui::Color32::from_rgb(0xed, 0x5a, 0x55),
+        Vendor::Nvidia => egui::Color32::from_rgb(0x8b, 0xc3, 0x4a),
+        Vendor::Intel => egui::Color32::from_rgb(0x5a, 0xa9, 0xe6),
+        _ => MUTED,
+    }
+}
