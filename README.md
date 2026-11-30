@@ -127,6 +127,30 @@ compat parsing, export formats and memory math.
   install first.
 - If it crashes, a dialog appears and details go to `%LOCALAPPDATA%\TuneKit\crash.log`.
 
+## Older Windows versions
+
+Each graphics fix declares what it needs (`Requires` in `src/core/tweaks.rs`). At start-up TuneKit
+reads the real build number (`CurrentBuildNumber` in the registry) and asks every display adapter
+whether its driver supports hardware-accelerated GPU scheduling (`D3DKMTQueryAdapterInfo`,
+`KMTQAITYPE_WDDM_2_7_CAPS`). A fix the system can't use is greyed out with the reason, for example
+"Needs Windows 11 22H2 or later" for the windowed-games setting on Windows 10 LTSC 2021 (21H2). One
+that is already applied stays switchable so it can be removed. When support can't be determined,
+nothing is blocked.
+
+| Fix | Needs |
+|---|---|
+| Remove overlay minimum FPS | Windows 11 (build 22000) |
+| Disable optimizations for windowed games | Windows 11 22H2 (build 22621) |
+| Disable hardware-accelerated GPU scheduling | Windows 10 2004 (build 19041) and a GPU driver that supports it |
+| Disable MPO, disable hardware overlays, TDR delay, fullscreen direct flip | Any supported Windows 10 or 11 |
+
+The overlay rows come from which system files contain each value name: `OverlayMinFPS` is in
+`dwmcore.dll` on Windows 11 22621, 26100 and 26200 but in no graphics binary on Windows 10 19041
+or 19044. `DisableOverlays` (`dxgkrnl.sys`) and `OverlayTestMode` (`dwmcore.dll`, `win32k`) are on
+all of them. Build 22000 wasn't checked.
+
+In demo mode, `TUNEKIT_MOCK_BUILD=19044` previews this.
+
 ## Start-up and the GPU
 
 On Windows the window's GPU device is created on DX12 only, with a single adapter enumeration

@@ -5,6 +5,7 @@ pub mod devices;
 pub mod display;
 pub mod irq;
 pub mod memory;
+mod platform;
 pub mod policy;
 pub mod power;
 pub mod registry;
@@ -18,6 +19,8 @@ use std::io;
 pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
+
+pub use platform::platform;
 
 pub fn gpus() -> io::Result<GpuSummary> {
     devices::display_adapters().map(GpuSummary::new)

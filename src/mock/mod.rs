@@ -47,6 +47,24 @@ pub fn gpus() -> io::Result<GpuSummary> {
     ]))
 }
 
+/// Demo system. `TUNEKIT_MOCK_BUILD` (e.g. `19044`) previews an older Windows,
+/// with a GPU driver that lacks GPU scheduling.
+pub fn platform() -> tweaks::Platform {
+    match std::env::var("TUNEKIT_MOCK_BUILD")
+        .ok()
+        .and_then(|b| b.parse().ok())
+    {
+        Some(build) => tweaks::Platform {
+            build: Some(build),
+            gpu_scheduling: Some(false),
+        },
+        None => tweaks::Platform {
+            build: Some(26100),
+            gpu_scheduling: Some(true),
+        },
+    }
+}
+
 pub fn toggle_state(t: &Toggle) -> io::Result<bool> {
     Ok(t.is_on(get(t.field.unwrap_or(t.value))))
 }

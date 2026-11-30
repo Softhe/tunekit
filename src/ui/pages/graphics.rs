@@ -8,6 +8,7 @@ pub struct Data {
     /// Aligned with [`TOGGLES`]; `None` if unreadable.
     pub toggles: Vec<Option<bool>>,
     pub tdr_level: usize,
+    pub platform: tweaks::Platform,
 }
 
 #[derive(Default)]
@@ -19,6 +20,7 @@ pub fn load() -> std::io::Result<Data> {
     Ok(Data {
         toggles: TOGGLES.iter().map(|t| sys::toggle_state(t).ok()).collect(),
         tdr_level: sys::tdr_level().unwrap_or(0),
+        platform: sys::platform(),
     })
 }
 
@@ -68,6 +70,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
 fn toggle_row(app: &mut App, ui: &mut egui::Ui, i: usize, t: &'static tweaks::Toggle) {
     let state = app.graphics.data.ready().and_then(|d| d.toggles[i]);
+    let unsupported = app
+        .graphics
+        .data
+        .ready()
+        .and_then(|d| t.unsupported(&d.platform));
     let disable_overlays_on = app
         .graphics
         .data
@@ -86,13 +93,29 @@ fn toggle_row(app: &mut App, ui: &mut egui::Ui, i: usize, t: &'static tweaks::To
     if state.is_none() {
         badges.push(("unreadable", DANGER));
     }
+    if let Some(why) = &unsupported {
+        badges.push((why.as_str(), WARN));
+    }
     if disable_overlays_on && matches!(t.id, "mpo" | "overlay_min_fps") {
         badges.push(("redundant", WARN));
     }
     let mut on = state.unwrap_or(false);
+    // An unsupported tweak can't be turned on, but one that is already applied
+    // (from another Windows version, or by hand) can still be turned off.
+    let enabled = state.is_some() && (unsupported.is_none() || on);
     let changed = widgets::row(ui, t.title, t.summary, &badges, |ui| {
         widgets::help(ui, t.wiki);
-        widgets::toggle(ui, &mut on, state.is_some()).changed()
+        let resp = widgets::toggle(ui, &mut on, enabled);
+        match &unsupported {
+            Some(why) if enabled => resp.on_hover_text(format!(
+                "{why}. This setting has no effect on this system; turning it off removes it."
+            )),
+            Some(why) => {
+                resp.on_hover_text(format!("{why}. This setting has no effect on this system."))
+            }
+            None => resp,
+        }
+        .changed()
     });
     if changed && app.report(t.title, sys::set_toggle(t, on)) {
         if let Some(d) = app.graphics.data.ready_mut() {
