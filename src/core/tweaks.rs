@@ -45,9 +45,71 @@ pub struct Toggle {
     pub off: DwordState,
     pub needs_reboot: bool,
     pub wiki: &'static str,
+    /// What the system needs for this tweak to have any effect.
+    pub requires: Requires,
+}
+
+/// What a tweak needs from the system to have an effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Requires {
+    Any,
+    /// At least this Windows build; the text names the release, e.g. "Windows 11 22H2".
+    Build(u32, &'static str),
+    /// Hardware-accelerated GPU scheduling: Windows 10 2004 or later and a GPU
+    /// driver that supports it.
+    GpuScheduling,
+}
+
+/// Combines each adapter's GPU-scheduling answer (`None`: its query failed).
+/// Supported if any adapter supports it; unsupported only if every adapter
+/// answered no; otherwise unknown, so a failed query never blocks the switch.
+pub fn combine_gpu_scheduling(answers: impl IntoIterator<Item = Option<bool>>) -> Option<bool> {
+    let mut any = false;
+    let mut all_known = true;
+    for a in answers {
+        match a {
+            Some(true) => return Some(true),
+            Some(false) => any = true,
+            None => {
+                any = true;
+                all_known = false;
+            }
+        }
+    }
+    (any && all_known).then_some(false)
+}
+
+/// First build with hardware-accelerated GPU scheduling (Windows 10 2004).
+pub const GPU_SCHEDULING_BUILD: u32 = 19041;
+
+/// What the running system supports. `None` means it couldn't be determined;
+/// tweaks are then left available rather than blocked on a guess.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Platform {
+    pub build: Option<u32>,
+    /// Whether any display adapter's driver supports GPU scheduling.
+    pub gpu_scheduling: Option<bool>,
 }
 
 impl Toggle {
+    /// Why this tweak has no effect on this system, or `None` when it does (or
+    /// when support can't be determined).
+    pub fn unsupported(&self, p: &Platform) -> Option<String> {
+        let too_old = |min: u32| p.build.is_some_and(|b| b < min);
+        match self.requires {
+            Requires::Any => None,
+            Requires::Build(min, release) => {
+                too_old(min).then(|| format!("Needs {release} or later"))
+            }
+            Requires::GpuScheduling if too_old(GPU_SCHEDULING_BUILD) => {
+                Some("Needs Windows 10 2004 or later".into())
+            }
+            Requires::GpuScheduling => {
+                (p.gpu_scheduling == Some(false)).then(|| "Not supported by the GPU driver".into())
+            }
+        }
+    }
+
     pub fn is_on(&self, current: Option<u32>) -> bool {
         current == Some(self.on)
     }
@@ -107,6 +169,7 @@ pub const TOGGLES: &[Toggle] = &[
         off: DwordState::Absent,
         needs_reboot: true,
         wiki: "https://github.com/RedDot-3ND7355/AMD-GPU-FIX/wiki/MPO",
+        requires: Requires::Any,
     },
     Toggle {
         id: "overlay_min_fps",
@@ -122,6 +185,7 @@ pub const TOGGLES: &[Toggle] = &[
         off: DwordState::Absent,
         needs_reboot: true,
         wiki: "https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki/OverlayMinFPS",
+        requires: Requires::Build(22000, "Windows 11"),
     },
     Toggle {
         id: "disable_overlays",
@@ -137,6 +201,7 @@ pub const TOGGLES: &[Toggle] = &[
         off: DwordState::Absent,
         needs_reboot: true,
         wiki: "https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki/Disable-Overlays",
+        requires: Requires::Any,
     },
     Toggle {
         id: "hags_off",
@@ -152,6 +217,7 @@ pub const TOGGLES: &[Toggle] = &[
         off: DwordState::Absent,
         needs_reboot: true,
         wiki: "https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki/HAGS",
+        requires: Requires::GpuScheduling,
     },
     Toggle {
         id: "tdr_delay",
@@ -166,6 +232,7 @@ pub const TOGGLES: &[Toggle] = &[
         off: DwordState::Absent,
         needs_reboot: true,
         wiki: "https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki/TDR",
+        requires: Requires::Any,
     },
     Toggle {
         id: "force_direct_flip",
@@ -181,6 +248,7 @@ pub const TOGGLES: &[Toggle] = &[
         off: DwordState::Set(0),
         needs_reboot: false,
         wiki: "https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki/Force-Direct-Flip",
+        requires: Requires::Any,
     },
     Toggle {
         id: "windowed_opt_off",
@@ -198,6 +266,7 @@ pub const TOGGLES: &[Toggle] = &[
         off: DwordState::Absent,
         needs_reboot: false,
         wiki: "https://support.microsoft.com/topic/3f006843-2c7e-4ed0-9a5e-f9389e535952",
+        requires: Requires::Build(22621, "Windows 11 22H2"),
     },
 ];
 
@@ -275,6 +344,76 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), TOGGLES.len());
+    }
+
+    #[test]
+    fn os_and_driver_requirements() {
+        let windowed = toggle("windowed_opt_off");
+        let hags = toggle("hags_off");
+        let mpo = toggle("mpo");
+        let p = |build, gpu| Platform {
+            build,
+            gpu_scheduling: gpu,
+        };
+        // Windows 10 21H2 (19044), driver without HAGS (e.g. VMware SVGA).
+        let ltsc2021 = p(Some(19044), Some(false));
+        assert_eq!(
+            windowed.unsupported(&ltsc2021).as_deref(),
+            Some("Needs Windows 11 22H2 or later")
+        );
+        assert_eq!(
+            hags.unsupported(&ltsc2021).as_deref(),
+            Some("Not supported by the GPU driver")
+        );
+        assert_eq!(mpo.unsupported(&ltsc2021), None);
+        // Windows 10's dwmcore.dll never reads OverlayMinFPS; DisableOverlays is
+        // read by dxgkrnl.sys on every checked build (19041 to 26200).
+        assert_eq!(
+            toggle("overlay_min_fps").unsupported(&ltsc2021).as_deref(),
+            Some("Needs Windows 11 or later")
+        );
+        assert_eq!(toggle("disable_overlays").unsupported(&ltsc2021), None);
+        // Windows 11 24H2 without HAGS: every overlay switch stays available.
+        let ltsc2024 = p(Some(26100), Some(false));
+        for id in [
+            "mpo",
+            "overlay_min_fps",
+            "disable_overlays",
+            "windowed_opt_off",
+        ] {
+            assert_eq!(toggle(id).unsupported(&ltsc2024), None, "{id}");
+        }
+        // Windows 10 1909: too old for HAGS whatever the driver reports.
+        assert_eq!(
+            hags.unsupported(&p(Some(18363), None)).as_deref(),
+            Some("Needs Windows 10 2004 or later")
+        );
+        // Windows 11 24H2 with a HAGS-capable driver: everything available.
+        let modern = p(Some(26100), Some(true));
+        assert!(TOGGLES.iter().all(|t| t.unsupported(&modern).is_none()));
+        // Exactly the minimum build counts as supported.
+        assert_eq!(windowed.unsupported(&p(Some(22621), None)), None);
+        // Unknown build or driver support never blocks a tweak.
+        assert!(
+            TOGGLES
+                .iter()
+                .all(|t| t.unsupported(&Platform::default()).is_none())
+        );
+    }
+
+    #[test]
+    fn gpu_scheduling_answers() {
+        let c = |v: &[Option<bool>]| combine_gpu_scheduling(v.iter().copied());
+        assert_eq!(c(&[]), None);
+        assert_eq!(c(&[Some(false)]), Some(false));
+        assert_eq!(c(&[Some(false), Some(false)]), Some(false));
+        assert_eq!(c(&[Some(true)]), Some(true));
+        // Mixed: any capable adapter wins, even next to a failed query.
+        assert_eq!(c(&[Some(false), Some(true)]), Some(true));
+        assert_eq!(c(&[None, Some(true)]), Some(true));
+        // A failed query (driver reset…) is unknown, never "unsupported".
+        assert_eq!(c(&[None]), None);
+        assert_eq!(c(&[Some(false), None]), None);
     }
 
     #[test]
