@@ -6,7 +6,7 @@ use crate::core::memory::{MemoryCommand, MemoryLists};
 use std::io;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LUID};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_NOT_ALL_ASSIGNED, HANDLE, LUID};
 use windows_sys::Win32::Security::*;
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::{
@@ -65,13 +65,20 @@ fn enable_privilege(name: &str) -> io::Result<()> {
                     Attributes: SE_PRIVILEGE_ENABLED,
                 }],
             };
-            AdjustTokenPrivileges(token, 0, &tp, 0, std::ptr::null_mut(), std::ptr::null_mut());
-            // AdjustTokenPrivileges "succeeds" with ERROR_NOT_ALL_ASSIGNED.
-            match io::Error::last_os_error().raw_os_error() {
-                Some(0) => Ok(()),
-                _ => Err(io::Error::other(format!(
-                    "{name} is not held by this account"
-                ))),
+            let adjusted =
+                AdjustTokenPrivileges(token, 0, &tp, 0, std::ptr::null_mut(), std::ptr::null_mut());
+            let err = io::Error::last_os_error();
+            // On success the call still sets ERROR_NOT_ALL_ASSIGNED when the
+            // account doesn't hold the privilege; any other failure is reported as is.
+            if adjusted == 0 {
+                Err(err)
+            } else if err.raw_os_error() == Some(ERROR_NOT_ALL_ASSIGNED as i32) {
+                Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("{name} is not held by this account"),
+                ))
+            } else {
+                Ok(())
             }
         };
         CloseHandle(token);
@@ -79,10 +86,9 @@ fn enable_privilege(name: &str) -> io::Result<()> {
     }
 }
 
+/// The memory-list commands and query need only this privilege.
 fn ensure_privileges() -> io::Result<()> {
-    enable_privilege("SeProfileSingleProcessPrivilege")?;
-    let _ = enable_privilege("SeIncreaseQuotaPrivilege");
-    Ok(())
+    enable_privilege("SeProfileSingleProcessPrivilege")
 }
 
 fn ntstatus(st: i32) -> io::Result<()> {
