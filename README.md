@@ -106,26 +106,55 @@ src/mock/   demo backend with the same API as sys
 src/ui/     egui application: shell, theme, widgets, one module per page
 ```
 
-`cargo test` runs the core tests: GPU classification, DX profile rewriting, shader-cache encoding,
-compat parsing, export formats and memory math.
+`cargo test` runs the core tests: GPU classification, NVIDIA version numbers, DX profile rewriting,
+shader-cache encoding, compat parsing, export formats, memory math, and which fixes the running
+Windows and GPU driver support.
 
 ## Verification status
 
-- The code compiles with no warnings and clippy is clean for `x86_64-pc-windows-gnu`. The core
-  logic unit tests pass.
+Last updated 2026-11-30.
+
+**Build checks**
+
+- The code compiles with no warnings, and clippy is clean for both `x86_64-pc-windows-gnu` and
+  the host target. All 43 unit tests pass.
 - The release `.exe` was launched under Wine (Vulkan/lavapipe) and visited every page
   (`TUNEKIT_SHOTS`). No crashes. Display paths were read live. APIs that Wine doesn't implement
   (powrprof, memory-list info, multi-plane overlay caps) show inline errors instead of failing.
-- Tested on 2026-11-29 in a Windows 11 IoT Enterprise LTSC 2024 VMware VM, from a clean snapshot
-  each time: UAC launch, every page, the graphics fixes on and off (with a restart), MSI, message
-  limit, priority, policy and affinity writes on a USB controller (with a restart), CPU scheduling
-  masks, process priorities, per-user and all-users compatibility entries, power settings, all
-  memory commands and the hotkey, and every export, including restoring from `.reg` and `.bat`.
-  After each run the registry matched the baseline.
-- Not yet run on real hardware, and the VM has no AMD GPU: the AMD page (ULPS, shader cache, DX
-  switch) is untested, and so is the real effect of any GPU fix. Test those on a disposable
-  install first.
-- If it crashes, a dialog appears and details go to `%LOCALAPPDATA%\TuneKit\crash.log`.
+
+**Real hardware: Windows 11 25H2 (build 26200), NVIDIA RTX 4070 desktop**
+
+Only reading was tested here. No setting was changed on this machine.
+
+- Launched elevated and opened every page in screenshot mode. No crashes.
+- Adapter detection found the RTX 4070 and Microsoft Basic Render. The driver version is shown
+  as NVIDIA's release number (`32.0.15.9174` → 591.74).
+- The GPU-scheduling check got an answer from both adapters: the NVIDIA driver supports it (caps
+  `0x9`), the software adapter doesn't. No graphics fix is greyed out.
+- Start-up and shutdown were timed with `TUNEKIT_TRACE=1` (five runs each). See
+  [Start-up and the GPU](#start-up-and-the-gpu).
+
+**VMs, restored from a clean snapshot before each run; afterwards the registry matched the
+baseline**
+
+| Date | System | What was tested |
+|---|---|---|
+| 2026-11-29 | Windows 11 IoT Enterprise LTSC 2024 (24H2) | UAC launch. Every page. The graphics fixes on and off (with a restart). On a USB controller: MSI, message limit, priority, policy and affinity writes (with a restart). CPU scheduling masks. Process priorities. Per-user and all-users compatibility entries. Power settings. All memory commands and the hotkey. Every export, including restoring from `.reg` and `.bat`. |
+| 2026-11-29 | Same VM | Windowed-games fix: on and off from no value, keeping other fields in the string, and working alongside Windows' own switch in Settings. |
+| 2026-11-30 | Same VM | Greying out: every fix is available except GPU scheduling, because the VMware display driver doesn't support it. |
+| 2026-11-30 | Windows 10 LTSC 2021 (21H2, build 19044) | These fixes are greyed out with their reason: overlay minimum FPS, windowed games and GPU scheduling. Clicking one writes nothing. A fix applied beforehand can still be turned off, and then greys out. The Overview shows it as "Applied, no effect". |
+
+**Not tested yet**
+
+- **Changing settings on real hardware.** On real hardware, only reading has been tested. No
+  setting has been changed on a real machine, so the real effect of a GPU fix (on flicker,
+  latency or stability) is unmeasured.
+- **The AMD page** (ULPS, shader cache, DX switch). No AMD GPU has been available, real or
+  virtual.
+- **Intel GPUs, laptops with two GPUs, and Windows 11 21H2 (build 22000).**
+
+Try changes on a disposable install first. If TuneKit crashes, a dialog appears and the details go
+to `%LOCALAPPDATA%\TuneKit\crash.log`.
 
 ## Older Windows versions
 
