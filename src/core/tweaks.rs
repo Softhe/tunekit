@@ -60,6 +60,25 @@ pub enum Requires {
     GpuScheduling,
 }
 
+/// Combines each adapter's GPU-scheduling answer (`None`: its query failed).
+/// Supported if any adapter supports it; unsupported only if every adapter
+/// answered no; otherwise unknown, so a failed query never blocks the switch.
+pub fn combine_gpu_scheduling(answers: impl IntoIterator<Item = Option<bool>>) -> Option<bool> {
+    let mut any = false;
+    let mut all_known = true;
+    for a in answers {
+        match a {
+            Some(true) => return Some(true),
+            Some(false) => any = true,
+            None => {
+                any = true;
+                all_known = false;
+            }
+        }
+    }
+    (any && all_known).then_some(false)
+}
+
 /// First build with hardware-accelerated GPU scheduling (Windows 10 2004).
 pub const GPU_SCHEDULING_BUILD: u32 = 19041;
 
@@ -380,6 +399,21 @@ mod tests {
                 .iter()
                 .all(|t| t.unsupported(&Platform::default()).is_none())
         );
+    }
+
+    #[test]
+    fn gpu_scheduling_answers() {
+        let c = |v: &[Option<bool>]| combine_gpu_scheduling(v.iter().copied());
+        assert_eq!(c(&[]), None);
+        assert_eq!(c(&[Some(false)]), Some(false));
+        assert_eq!(c(&[Some(false), Some(false)]), Some(false));
+        assert_eq!(c(&[Some(true)]), Some(true));
+        // Mixed: any capable adapter wins, even next to a failed query.
+        assert_eq!(c(&[Some(false), Some(true)]), Some(true));
+        assert_eq!(c(&[None, Some(true)]), Some(true));
+        // A failed query (driver reset…) is unknown, never "unsupported".
+        assert_eq!(c(&[None]), None);
+        assert_eq!(c(&[Some(false), None]), None);
     }
 
     #[test]

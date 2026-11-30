@@ -2,7 +2,7 @@
 //! driver supports hardware-accelerated GPU scheduling.
 
 use super::registry;
-use crate::core::tweaks::{GPU_SCHEDULING_BUILD, Platform, Root};
+use crate::core::tweaks::{GPU_SCHEDULING_BUILD, Platform, Root, combine_gpu_scheduling};
 use windows_sys::Win32::Foundation::LUID;
 
 const CURRENT_VERSION: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
@@ -69,8 +69,9 @@ type EnumFn = unsafe extern "system" fn(*mut EnumAdapters2) -> i32;
 type QueryFn = unsafe extern "system" fn(*const QueryAdapterInfo) -> i32;
 type CloseFn = unsafe extern "system" fn(*const CloseAdapter) -> i32;
 
-/// `Some(true)` if any adapter's driver reports GPU scheduling support,
-/// `Some(false)` if none does, `None` if the adapters couldn't be listed.
+/// Whether any adapter's driver supports GPU scheduling; `None` when the
+/// adapters couldn't be listed or a failed query leaves it open (see
+/// [`combine_gpu_scheduling`]).
 fn gpu_scheduling_supported() -> Option<bool> {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     let name = super::wide("gdi32.dll");
@@ -116,21 +117,27 @@ fn gpu_scheduling_supported() -> Option<bool> {
         }
         list.truncate(e.num_adapters as usize);
 
-        // A driver older than WDDM 2.7 fails the query; it can't schedule either.
-        let mut supported = false;
-        for a in &list {
-            let mut caps = 0u32;
-            let q = QueryAdapterInfo {
-                h_adapter: a.h_adapter,
-                kind: KMTQAITYPE_WDDM_2_7_CAPS,
-                data: (&raw mut caps).cast(),
-                data_size: size_of::<u32>() as u32,
-            };
-            supported |= query(&q) == 0 && caps & HW_SCH_SUPPORTED != 0;
-            close(&CloseAdapter {
-                h_adapter: a.h_adapter,
-            });
-        }
-        Some(supported)
+        let answers: Vec<Option<bool>> = list
+            .iter()
+            .map(|a| {
+                let mut caps = 0u32;
+                let q = QueryAdapterInfo {
+                    h_adapter: a.h_adapter,
+                    kind: KMTQAITYPE_WDDM_2_7_CAPS,
+                    data: (&raw mut caps).cast(),
+                    data_size: size_of::<u32>() as u32,
+                };
+                let status = query(&q);
+                close(&CloseAdapter {
+                    h_adapter: a.h_adapter,
+                });
+                crate::trace::mark(&format!(
+                    "GPU scheduling query: adapter {:#x}, status {status:#x}, caps {caps:#x}",
+                    a.luid.LowPart
+                ));
+                (status == 0).then_some(caps & HW_SCH_SUPPORTED != 0)
+            })
+            .collect();
+        combine_gpu_scheduling(answers)
     }
 }
