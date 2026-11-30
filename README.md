@@ -119,7 +119,7 @@ Last updated 2026-11-30.
 
 - The code compiles with no warnings, and clippy is clean for both `x86_64-pc-windows-gnu` and
   the host target. All unit tests pass: 44 on Windows, 43 elsewhere (one test covers
-  Windows-only code). CI runs the tests and clippy on every push and pull request.
+  Windows-only code). CI runs the tests and clippy on pushes to main and on pull requests.
 - The release `.exe` was launched under Wine (Vulkan/lavapipe) and visited every page
   (`TUNEKIT_SHOTS`). No crashes. Display paths were read live. APIs that Wine doesn't implement
   (powrprof, memory-list info, multi-plane overlay caps) show inline errors instead of failing.
