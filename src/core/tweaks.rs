@@ -38,6 +38,9 @@ pub struct Toggle {
     pub root: Root,
     pub path: &'static str,
     pub value: &'static str,
+    /// `None`: `value` is a DWORD. `Some(name)`: `value` is a REG_SZ settings
+    /// string (`Name=1;Other=0;`) and the tweak owns only the `name` field in it.
+    pub field: Option<&'static str>,
     pub on: u32,
     pub off: DwordState,
     pub needs_reboot: bool,
@@ -99,6 +102,7 @@ pub const TOGGLES: &[Toggle] = &[
         root: Root::LocalMachine,
         path: DWM,
         value: "OverlayTestMode",
+        field: None,
         on: 5,
         off: DwordState::Absent,
         needs_reboot: true,
@@ -113,6 +117,7 @@ pub const TOGGLES: &[Toggle] = &[
         root: Root::LocalMachine,
         path: DWM,
         value: "OverlayMinFPS",
+        field: None,
         on: 0,
         off: DwordState::Absent,
         needs_reboot: true,
@@ -127,6 +132,7 @@ pub const TOGGLES: &[Toggle] = &[
         root: Root::LocalMachine,
         path: GRAPHICS_DRIVERS,
         value: "DisableOverlays",
+        field: None,
         on: 1,
         off: DwordState::Absent,
         needs_reboot: true,
@@ -141,6 +147,7 @@ pub const TOGGLES: &[Toggle] = &[
         root: Root::LocalMachine,
         path: GRAPHICS_DRIVERS,
         value: "HwSchMode",
+        field: None,
         on: 1,
         off: DwordState::Absent,
         needs_reboot: true,
@@ -154,6 +161,7 @@ pub const TOGGLES: &[Toggle] = &[
         root: Root::LocalMachine,
         path: GRAPHICS_DRIVERS,
         value: "TdrDelay",
+        field: None,
         on: 10,
         off: DwordState::Absent,
         needs_reboot: true,
@@ -168,12 +176,66 @@ pub const TOGGLES: &[Toggle] = &[
         root: Root::CurrentUser,
         path: r"System\GameConfigStore",
         value: "GameDVR_FSEBehaviorMode",
+        field: None,
         on: 2,
         off: DwordState::Set(0),
         needs_reboot: false,
         wiki: "https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki/Force-Direct-Flip",
     },
+    Toggle {
+        id: "windowed_opt_off",
+        title: "Disable optimizations for windowed games",
+        summary: "Sets SwapEffectUpgradeEnable=0 in the per-user DirectX settings (Settings > \
+                  Display > Graphics). Try it when windowed or borderless DX10/DX11 games \
+                  stutter, tear or misbehave with overlays and capture tools. Auto HDR turns \
+                  the optimizations back on.",
+        category: Category::Gaming,
+        root: Root::CurrentUser,
+        path: DIRECTX_USER_GPU_PREFERENCES,
+        value: "DirectXUserGlobalSettings",
+        field: Some("SwapEffectUpgradeEnable"),
+        on: 0,
+        off: DwordState::Absent,
+        needs_reboot: false,
+        wiki: "https://support.microsoft.com/topic/3f006843-2c7e-4ed0-9a5e-f9389e535952",
+    },
 ];
+
+/// Per-user DirectX graphics settings (Settings > Display > Graphics).
+pub const DIRECTX_USER_GPU_PREFERENCES: &str = r"Software\Microsoft\DirectX\UserGpuPreferences";
+
+/// Reads one field of a DirectX settings string such as `SwapEffectUpgradeEnable=1;VRROptimizeEnable=0;`.
+pub fn settings_field<'a>(settings: &'a str, name: &str) -> Option<&'a str> {
+    settings
+        .split(';')
+        .filter_map(|p| p.split_once('='))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.trim())
+}
+
+/// Returns `settings` with field `name` set to `value`, or removed when `value` is
+/// `None`. Every other field keeps its text and order; the result uses the
+/// `Name=value;` form Windows writes.
+pub fn with_settings_field(settings: &str, name: &str, value: Option<&str>) -> String {
+    let mut out = String::new();
+    let mut done = false;
+    for part in settings.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+        let is_field = part
+            .split_once('=')
+            .is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(name));
+        if !is_field {
+            out.push_str(part);
+            out.push(';');
+        } else if let (Some(v), false) = (value, done) {
+            out.push_str(&format!("{name}={v};"));
+            done = true;
+        }
+    }
+    if let (Some(v), false) = (value, done) {
+        out.push_str(&format!("{name}={v};"));
+    }
+    out
+}
 
 pub fn toggle(id: &str) -> &'static Toggle {
     TOGGLES
@@ -244,6 +306,58 @@ mod tests {
             let want = v.map_or(DwordState::Absent, DwordState::Set);
             assert_eq!(decode_prior(&encode_prior(v)), Some(want));
         }
+    }
+
+    #[test]
+    fn settings_string_fields() {
+        let s = "AutoHDREnable=1;SwapEffectUpgradeEnable=1;VRROptimizeEnable=0;";
+        assert_eq!(settings_field(s, "SwapEffectUpgradeEnable"), Some("1"));
+        assert_eq!(settings_field(s, "swapeffectupgradeenable"), Some("1"));
+        assert_eq!(settings_field(s, "Missing"), None);
+        assert_eq!(settings_field("", "X"), None);
+        // Replaced in place; neighbours untouched.
+        assert_eq!(
+            with_settings_field(s, "SwapEffectUpgradeEnable", Some("0")),
+            "AutoHDREnable=1;SwapEffectUpgradeEnable=0;VRROptimizeEnable=0;"
+        );
+        // Removed.
+        assert_eq!(
+            with_settings_field(s, "SwapEffectUpgradeEnable", None),
+            "AutoHDREnable=1;VRROptimizeEnable=0;"
+        );
+        // Appended, also to an empty string or one without a trailing ';'.
+        assert_eq!(
+            with_settings_field("VRROptimizeEnable=0", "SwapEffectUpgradeEnable", Some("0")),
+            "VRROptimizeEnable=0;SwapEffectUpgradeEnable=0;"
+        );
+        assert_eq!(
+            with_settings_field("", "SwapEffectUpgradeEnable", Some("0")),
+            "SwapEffectUpgradeEnable=0;"
+        );
+        assert_eq!(
+            with_settings_field(
+                "SwapEffectUpgradeEnable=0;",
+                "SwapEffectUpgradeEnable",
+                None
+            ),
+            ""
+        );
+        // Duplicates collapse to one.
+        assert_eq!(
+            with_settings_field("A=1;A=2;B=3;", "A", Some("0")),
+            "A=0;B=3;"
+        );
+    }
+
+    #[test]
+    fn windowed_optimizations_toggle() {
+        let t = toggle("windowed_opt_off");
+        assert!(t.is_on(Some(0)));
+        assert!(!t.is_on(Some(1)));
+        assert!(!t.is_on(None));
+        // Restores an explicit "on" the user had before.
+        assert_eq!(t.off_target(decode_prior("1")), DwordState::Set(1));
+        assert_eq!(t.off_target(decode_prior("absent")), DwordState::Absent);
     }
 
     #[test]

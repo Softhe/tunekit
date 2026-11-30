@@ -16,7 +16,7 @@ Display (WARP).
 | Page | Features | Origin |
 |---|---|---|
 | Overview | Adapter detection (SetupAPI/cfgmgr32), vendor/iGPU/virtual classification, primary GPU, driver download link, fix status | MPO-GPU-FIX `GPUDetection` |
-| Graphics fixes | MPO (`OverlayTestMode=5`), `OverlayMinFPS=0`, `DisableOverlays=1`, HAGS (`HwSchMode`), `TdrDelay=10`, `TdrLevel`, force direct flip (`GameDVR_FSEBehaviorMode=2`) | MPO-GPU-FIX `UIHandles` |
+| Graphics fixes | MPO (`OverlayTestMode=5`), `OverlayMinFPS=0`, `DisableOverlays=1`, HAGS (`HwSchMode`), `TdrDelay=10`, `TdrLevel`, force direct flip (`GameDVR_FSEBehaviorMode=2`), disable optimizations for windowed games (`SwapEffectUpgradeEnable=0` in `DirectXUserGlobalSettings`, new) | MPO-GPU-FIX `UIHandles` |
 | AMD driver | ULPS (`EnableUlps` + `EnableUlps_NA`, blocked on RX 9000), shader cache (binary and string formats), DX9/DX11 Navi UMD switch with adapter restart, legacy RadeonSettings.exe fix | MPO-GPU-FIX `ULPS`, `SHADERCACHE`, `DXHandler`, `RadeonConflictHelper` |
 | Interrupts | MSI on/off, message limit, device priority, policy, affinity mask, HD Audio filter (replaces the HDAUDBUS window), `.reg`/`.bat` export | Windows MultiTool `PCI_IRQs`; MPO-GPU-FIX `bsodfix` |
 | Displays | Active paths, timings, pixel format, MPO plane caps | Windows MultiTool `DISPLAY_INFO` |
