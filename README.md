@@ -16,7 +16,7 @@ Display (WARP).
 | Page | Features | Origin |
 |---|---|---|
 | Overview | Adapter detection (SetupAPI/cfgmgr32), vendor/iGPU/virtual classification, primary GPU, driver download link, fix status | MPO-GPU-FIX `GPUDetection` |
-| Graphics fixes | MPO (`OverlayTestMode=5`), `OverlayMinFPS=0`, `DisableOverlays=1`, HAGS (`HwSchMode`), `TdrDelay=10`, `TdrLevel`, force direct flip (`GameDVR_FSEBehaviorMode=2`) | MPO-GPU-FIX `UIHandles` |
+| Graphics fixes | MPO (`OverlayTestMode=5`), `OverlayMinFPS=0`, `DisableOverlays=1`, HAGS (`HwSchMode`), `TdrDelay=10`, `TdrLevel`, force direct flip (`GameDVR_FSEBehaviorMode=2`), disable optimizations for windowed games (`SwapEffectUpgradeEnable=0` in `DirectXUserGlobalSettings`, new) | MPO-GPU-FIX `UIHandles` |
 | AMD driver | ULPS (`EnableUlps` + `EnableUlps_NA`, blocked on RX 9000), shader cache (binary and string formats), DX9/DX11 Navi UMD switch with adapter restart, legacy RadeonSettings.exe fix | MPO-GPU-FIX `ULPS`, `SHADERCACHE`, `DXHandler`, `RadeonConflictHelper` |
 | Interrupts | MSI on/off, message limit, device priority, policy, affinity mask, HD Audio filter (replaces the HDAUDBUS window), `.reg`/`.bat` export | Windows MultiTool `PCI_IRQs`; MPO-GPU-FIX `bsodfix` |
 | Displays | Active paths, timings, pixel format, MPO plane caps | Windows MultiTool `DISPLAY_INFO` |
@@ -126,3 +126,14 @@ compat parsing, export formats and memory math.
   switch) is untested, and so is the real effect of any GPU fix. Test those on a disposable
   install first.
 - If it crashes, a dialog appears and details go to `%LOCALAPPDATA%\TuneKit\crash.log`.
+
+## Start-up and the GPU
+
+On Windows the window's GPU device is created on DX12 only, with a single adapter enumeration
+and the power-saving GPU preferred (`src/ui/gpu.rs`). eframe's default starts Vulkan, DX12 and
+OpenGL and enumerates adapters twice, which costs about 40 ms more on an RTX 4070 desktop and loads
+every installed Vulkan layer (Steam, OBS…) into the process. If DX12 fails, TuneKit falls back to
+eframe's automatic selection. To force a backend, set `WGPU_BACKEND` (`dx12`, `vulkan`, `gl`) and
+optionally `WGPU_POWER_PREF` (`low`, `high`).
+
+Set `TUNEKIT_TRACE=1` to log start-up and shutdown timings to `%LOCALAPPDATA%\TuneKit\timing.log`.

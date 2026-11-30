@@ -48,12 +48,12 @@ pub fn gpus() -> io::Result<GpuSummary> {
 }
 
 pub fn toggle_state(t: &Toggle) -> io::Result<bool> {
-    Ok(t.is_on(get(t.value)))
+    Ok(t.is_on(get(t.field.unwrap_or(t.value))))
 }
 
 pub fn set_toggle(t: &Toggle, on: bool) -> io::Result<()> {
     put(
-        t.value,
+        t.field.unwrap_or(t.value),
         match t.target(on) {
             tweaks::DwordState::Set(v) => Some(v),
             tweaks::DwordState::Absent => None,

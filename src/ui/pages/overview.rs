@@ -119,7 +119,23 @@ fn adapter_card(ui: &mut egui::Ui, a: &Adapter, primary: bool) {
             .num_columns(2)
             .spacing([24.0, 4.0])
             .show(ui, |ui| {
-                widgets::kv(ui, "Driver version", &a.facts.driver_version);
+                let version = a.driver_version_label();
+                if version == a.facts.driver_version {
+                    widgets::kv(ui, "Driver version", &version);
+                } else {
+                    // Vendor release number first; the Windows form is what
+                    // Device Manager shows.
+                    ui.label(RichText::new("Driver version").color(MUTED));
+                    ui.horizontal(|ui| {
+                        ui.label(&version);
+                        ui.label(
+                            RichText::new(format!("Windows {}", a.facts.driver_version))
+                                .small()
+                                .color(FAINT),
+                        );
+                    });
+                    ui.end_row();
+                }
                 if a.facts.memory_bytes > 0 {
                     widgets::kv(
                         ui,

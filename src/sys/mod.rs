@@ -23,18 +23,69 @@ pub fn gpus() -> io::Result<GpuSummary> {
     devices::display_adapters().map(GpuSummary::new)
 }
 
+/// The settings string a field tweak lives in, `None` if the value doesn't exist.
+/// Errors on a value that isn't a string, so it's never overwritten.
+fn settings_string(t: &Toggle) -> io::Result<Option<String>> {
+    match registry::raw(t.root, t.path, t.value)? {
+        None => Ok(None),
+        Some(v) if v.vtype == registry::RegType::REG_SZ => Ok(Some(registry::decode_sz(&v.bytes))),
+        Some(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is not a string value", t.value),
+        )),
+    }
+}
+
+/// The tweak's current number, and whether that state can be saved and restored
+/// faithfully (it can't when the stored value isn't a number).
+fn read_tweak(t: &Toggle) -> io::Result<(Option<u32>, bool)> {
+    match t.field {
+        None => {
+            let raw = registry::raw(t.root, t.path, t.value)?;
+            let current = raw.as_ref().and_then(registry::value_as_u32);
+            Ok((current, raw.is_none() || current.is_some()))
+        }
+        Some(field) => {
+            let s = settings_string(t)?;
+            let text = s.as_deref().and_then(|s| tweaks::settings_field(s, field));
+            let current = text.and_then(|v| v.parse().ok());
+            Ok((current, text.is_none() || current.is_some()))
+        }
+    }
+}
+
+fn apply_tweak(t: &Toggle, state: DwordState) -> io::Result<()> {
+    let Some(field) = t.field else {
+        return registry::apply_dword(t.root, t.path, t.value, state);
+    };
+    let current = settings_string(t)?;
+    let value = match state {
+        DwordState::Set(v) => Some(v.to_string()),
+        DwordState::Absent if current.is_none() => return Ok(()),
+        DwordState::Absent => None,
+    };
+    let new =
+        tweaks::with_settings_field(current.as_deref().unwrap_or(""), field, value.as_deref());
+    if !new.is_empty() {
+        return registry::set_string(t.root, t.path, t.value, &new);
+    }
+    registry::delete_value(t.root, t.path, t.value)?;
+    match t.path.rsplit_once('\\') {
+        Some((parent, child)) => registry::delete_key_if_empty(t.root, parent, child),
+        None => Ok(()),
+    }
+}
+
 pub fn toggle_state(t: &Toggle) -> io::Result<bool> {
-    registry::dword(t.root, t.path, t.value).map(|v| t.is_on(v))
+    read_tweak(t).map(|(v, _)| t.is_on(v))
 }
 
 /// Turning a tweak on first saves the value it replaces (once); turning it off
 /// restores that value, or the tweak's documented default if none was saved.
 pub fn set_toggle(t: &Toggle, on: bool) -> io::Result<()> {
     if on {
-        let raw = registry::raw(t.root, t.path, t.value)?;
-        let current = raw.as_ref().and_then(registry::value_as_u32);
         // A value of an unexpected type can't be restored faithfully; don't save it.
-        let restorable = raw.is_none() || current.is_some();
+        let (current, restorable) = read_tweak(t)?;
         if restorable
             && !t.is_on(current)
             && registry::string(t.root, tweaks::RESTORE_PATH, t.id)?.is_none()
@@ -46,12 +97,12 @@ pub fn set_toggle(t: &Toggle, on: bool) -> io::Result<()> {
                 &tweaks::encode_prior(current),
             )?;
         }
-        registry::apply_dword(t.root, t.path, t.value, DwordState::Set(t.on))
+        apply_tweak(t, DwordState::Set(t.on))
     } else {
         let prior = registry::string(t.root, tweaks::RESTORE_PATH, t.id)?
             .as_deref()
             .and_then(tweaks::decode_prior);
-        registry::apply_dword(t.root, t.path, t.value, t.off_target(prior))?;
+        apply_tweak(t, t.off_target(prior))?;
         registry::delete_value(t.root, tweaks::RESTORE_PATH, t.id)?;
         registry::delete_key_if_empty(t.root, tweaks::RESTORE_PARENT, "Restore")?;
         let (parent, child) = tweaks::RESTORE_PARENT

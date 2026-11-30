@@ -1,10 +1,13 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 fn main() {
+    tunekit::trace::init();
     #[cfg(windows)]
     win::install_crash_reporting();
 
-    if let Err(e) = tunekit::ui::run() {
+    let result = tunekit::ui::run();
+    tunekit::trace::mark("run_native returned");
+    if let Err(e) = result {
         let msg = format!(
             "TuneKit could not start its window.\n\n{e}\n\n\
              This usually means no Direct3D 12 / Vulkan capable graphics driver is available."

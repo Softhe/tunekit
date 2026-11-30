@@ -90,6 +90,16 @@ impl Adapter {
         }
     }
 
+    /// The driver version as the vendor's own tools show it: NVIDIA's release
+    /// number (`591.74`) for NVIDIA, otherwise the Windows version unchanged.
+    pub fn driver_version_label(&self) -> String {
+        let windows = &self.facts.driver_version;
+        match self.vendor {
+            Vendor::Nvidia => nvidia_release(windows).unwrap_or_else(|| windows.clone()),
+            _ => windows.clone(),
+        }
+    }
+
     /// The four-digit class profile (e.g. `0001`) this adapter's driver uses.
     pub fn class_profile(&self) -> Option<&str> {
         let (_, idx) = self.facts.driver_key.rsplit_once('\\')?;
@@ -385,6 +395,24 @@ pub fn is_amd_9000_series(name: &str) -> bool {
     ["9050", "9060", "9070"].iter().any(|m| name.contains(m))
 }
 
+/// NVIDIA's release number from a Windows driver version: the last five digits
+/// of the third and fourth parts, with a dot before the final two
+/// (`32.0.15.9174` → `591.74`, `31.0.15.3758` → `537.58`).
+pub fn nvidia_release(windows_version: &str) -> Option<String> {
+    let parts: Vec<&str> = windows_version.trim().split('.').collect();
+    let [_, _, build, revision] = parts[..] else {
+        return None;
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(build) || !digits(revision) || revision.len() > 4 {
+        return None;
+    }
+    let joined = format!("{build}{revision:0>4}");
+    let last5 = &joined[joined.len().checked_sub(5)?..];
+    let (major, minor) = last5.split_at(3);
+    Some(format!("{}.{minor}", major.trim_start_matches('0')))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,6 +423,25 @@ mod tests {
             instance_id: id.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn nvidia_release_numbers() {
+        assert_eq!(nvidia_release("32.0.15.9174").as_deref(), Some("591.74"));
+        assert_eq!(nvidia_release("31.0.15.3758").as_deref(), Some("537.58"));
+        assert_eq!(nvidia_release("27.21.14.5671").as_deref(), Some("456.71"));
+        assert_eq!(nvidia_release("32.0.15.6094").as_deref(), Some("560.94"));
+        assert_eq!(nvidia_release("31.0.15.105").as_deref(), Some("501.05"));
+        assert_eq!(nvidia_release("?"), None);
+        assert_eq!(nvidia_release("32.0.15"), None);
+        assert_eq!(nvidia_release("32.0.x.9174"), None);
+
+        let mut a = classify(facts("RTX", r"PCI\VEN_10DE&DEV_2786"));
+        a.facts.driver_version = "32.0.15.9174".into();
+        assert_eq!(a.driver_version_label(), "591.74");
+        let mut b = classify(facts("Radeon", r"PCI\VEN_1002&DEV_744C"));
+        b.facts.driver_version = "32.0.21025.1024".into();
+        assert_eq!(b.driver_version_label(), "32.0.21025.1024");
     }
 
     #[test]

@@ -36,7 +36,7 @@ const GROUPS: &[(Category, &str, &str)] = &[
     (
         Category::Gaming,
         "Games",
-        "Per-user fullscreen behaviour. Takes effect the next time a game starts.",
+        "Per-user fullscreen and windowed-game behaviour. Takes effect the next time a game starts.",
     ),
 ];
 
