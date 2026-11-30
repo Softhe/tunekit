@@ -1,5 +1,6 @@
 //! The application shell: navigation, async loading, notifications and dialogs.
 
+mod gpu;
 mod pages;
 mod shots;
 mod theme;
@@ -12,7 +13,7 @@ use std::sync::mpsc;
 use theme::*;
 
 pub fn run() -> eframe::Result {
-    let options = eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("TuneKit")
             .with_inner_size([1180.0, 780.0])
@@ -20,10 +21,26 @@ pub fn run() -> eframe::Result {
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
+    options.wgpu_options.wgpu_setup = gpu::setup();
+    crate::trace::mark("run_native");
     eframe::run_native(
         "TuneKit",
         options,
-        Box::new(|cc| Ok(Box::new(App::new(cc)))),
+        Box::new(|cc| {
+            if crate::trace::enabled() {
+                let info = cc.wgpu_render_state.as_ref().map_or_else(
+                    || "no wgpu state".to_string(),
+                    |rs| {
+                        let i = rs.adapter.get_info();
+                        format!("{:?} {:?} {}", i.backend, i.device_type, i.name)
+                    },
+                );
+                crate::trace::mark(&format!("window + renderer ready: {info}"));
+            }
+            let app = App::new(cc);
+            crate::trace::mark("App::new done");
+            Ok(Box::new(app))
+        }),
     )
 }
 
@@ -255,6 +272,8 @@ pub struct App {
     pub compat: pages::compat::State,
     pub memory: pages::memory::State,
     shots: Option<shots::Shots>,
+    /// Frames drawn so far (for the opt-in timing trace).
+    frames: u64,
 }
 
 const SETTINGS_KEY: &str = "tunekit-settings";
@@ -289,6 +308,7 @@ impl App {
             compat: Default::default(),
             memory: Default::default(),
             shots: shots::Shots::from_env(),
+            frames: 0,
         };
         app.gpus.start(&cc.egui_ctx, sys::gpus);
         app.restore_hotkey(&cc.egui_ctx);
@@ -635,10 +655,22 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.frames += 1;
+        let traced = crate::trace::enabled() && self.frames <= 4;
+        if traced {
+            crate::trace::mark(&format!("frame {} start", self.frames));
+        }
+        if crate::trace::enabled() && ctx.input(|i| i.viewport().close_requested()) {
+            crate::trace::mark("close requested");
+        }
         while let Ok((kind, text)) = self.events_rx.try_recv() {
             self.toast(kind, text);
         }
+        let gpus_were_loading = matches!(self.gpus, Loaded::Loading(_));
         self.gpus.poll();
+        if gpus_were_loading && !matches!(self.gpus, Loaded::Loading(_)) {
+            crate::trace::mark("adapter list loaded");
+        }
         if self.page == Page::Amd && self.gpus.ready().is_some_and(|g| !g.has_amd()) {
             self.page = Page::Overview;
         }
@@ -691,10 +723,18 @@ impl eframe::App for App {
         self.toasts(&ctx);
         self.confirm_dialog(&ctx);
         shots::step(self, &ctx);
+        if traced {
+            crate::trace::mark(&format!("frame {} ui done", self.frames));
+        }
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        crate::trace::mark("save");
         self.settings.page = self.page;
         eframe::set_value(storage, SETTINGS_KEY, &self.settings);
+    }
+
+    fn on_exit(&mut self) {
+        crate::trace::mark("on_exit");
     }
 }

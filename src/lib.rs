@@ -13,4 +13,5 @@ pub mod sys;
 #[path = "mock/mod.rs"]
 pub mod sys;
 
+pub mod trace;
 pub mod ui;

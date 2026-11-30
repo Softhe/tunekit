@@ -126,3 +126,14 @@ compat parsing, export formats and memory math.
   switch) is untested, and so is the real effect of any GPU fix. Test those on a disposable
   install first.
 - If it crashes, a dialog appears and details go to `%LOCALAPPDATA%\TuneKit\crash.log`.
+
+## Start-up and the GPU
+
+On Windows the window's GPU device is created on DX12 only, with a single adapter enumeration
+and the power-saving GPU preferred (`src/ui/gpu.rs`). eframe's default starts Vulkan, DX12 and
+OpenGL and enumerates adapters twice, which costs about 40 ms more on an RTX 4070 desktop and loads
+every installed Vulkan layer (Steam, OBS…) into the process. If DX12 fails, TuneKit falls back to
+eframe's automatic selection. To force a backend, set `WGPU_BACKEND` (`dx12`, `vulkan`, `gl`) and
+optionally `WGPU_POWER_PREF` (`low`, `high`).
+
+Set `TUNEKIT_TRACE=1` to log start-up and shutdown timings to `%LOCALAPPDATA%\TuneKit\timing.log`.
