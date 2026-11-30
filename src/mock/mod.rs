@@ -102,6 +102,14 @@ pub mod shell {
     pub fn is_elevated() -> bool {
         true
     }
+    pub use crate::core::model::OtherAccount;
+    /// `TUNEKIT_MOCK_OTHER_ACCOUNT=1` previews running as another administrator.
+    pub fn other_account() -> Option<OtherAccount> {
+        std::env::var_os("TUNEKIT_MOCK_OTHER_ACCOUNT").map(|_| OtherAccount {
+            running_as: r"DEMO-PC\Admin".into(),
+            signed_in: r"DEMO-PC\Player".into(),
+        })
+    }
     pub fn open_url(url: &str) {
         eprintln!("[demo] open {url}");
     }
@@ -419,11 +427,13 @@ pub mod power {
                     guid: Guid(0x381b4222_f694_41f0_9685_ff5bb260df2e),
                     name: "Balanced".into(),
                     settings: settings.clone(),
+                    unreadable: Vec::new(),
                 },
                 Scheme {
                     guid: Guid(0x8c5e7fda_e8bf_4a96_9a85_a6e23a8c635c),
                     name: "High performance".into(),
                     settings,
+                    unreadable: Vec::new(),
                 },
             ],
         })

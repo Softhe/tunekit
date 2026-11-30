@@ -54,7 +54,23 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
                 ui.checkbox(&mut app.compat.all_users, "For all users");
             });
+            if let Some(a) = &app.other_account {
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(format!(
+                        "Current-user entries belong to {}, not to {} who is signed in. \
+                         Tick \"For all users\" to affect {}.",
+                        a.running_as, a.signed_in, a.signed_in
+                    ))
+                    .small()
+                    .color(WARN),
+                );
+            }
         },
+    );
+    let user_pill = app.other_account.as_ref().map_or_else(
+        || "Current user".to_string(),
+        |a| format!("User {}", a.running_as),
     );
 
     let entries = app.compat.data.ready().cloned().unwrap_or_default();
@@ -75,15 +91,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             let header = egui::CollapsingHeader::new("Options").id_salt(("compat", i));
             ui.horizontal(|ui| {
                 ui.label(RichText::new(file).size(15.5).strong());
-                widgets::pill(
-                    ui,
-                    if e.root == Root::LocalMachine {
-                        "All users"
-                    } else {
-                        "Current user"
-                    },
-                    MUTED,
-                );
+                if e.root == Root::LocalMachine {
+                    widgets::pill(ui, "All users", MUTED);
+                } else if app.other_account.is_some() {
+                    widgets::pill(ui, &user_pill, WARN);
+                } else {
+                    widgets::pill(ui, &user_pill, MUTED);
+                }
                 let active = e.layers.selected.iter().flatten().count();
                 if active > 0 {
                     widgets::pill(ui, &format!("{active} option(s)"), ACCENT);
@@ -102,7 +116,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             if g.options.len() == 1 {
                                 let mut on = layers.selected[gi].is_some();
                                 if widgets::toggle(ui, &mut on, true).changed() {
-                                    layers.selected[gi] = on.then_some(g.options[0].0);
+                                    layers.select(gi, on.then_some(g.options[0].0));
                                     changed = true;
                                 }
                             } else {
@@ -121,7 +135,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                         }
                                     });
                                 if sel != cur {
-                                    layers.selected[gi] = sel;
+                                    layers.select(gi, sel);
                                     changed = true;
                                 }
                             }

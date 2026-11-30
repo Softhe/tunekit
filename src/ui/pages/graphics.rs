@@ -86,7 +86,17 @@ fn toggle_row(app: &mut App, ui: &mut egui::Ui, i: usize, t: &'static tweaks::To
                 .unwrap_or(0)]
         })
         .unwrap_or(false);
+    // A per-user setting changes the account TuneKit runs as, which may not be
+    // the signed-in user.
+    let other_account = app
+        .other_account
+        .as_ref()
+        .filter(|_| t.root == tweaks::Root::CurrentUser)
+        .map(|a| format!("applies to {}, not {}", a.running_as, a.signed_in));
     let mut badges: Vec<(&str, egui::Color32)> = Vec::new();
+    if let Some(text) = &other_account {
+        badges.push((text.as_str(), WARN));
+    }
     if t.needs_reboot {
         badges.push(("restart", MUTED));
     }

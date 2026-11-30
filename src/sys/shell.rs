@@ -32,6 +32,145 @@ pub fn is_elevated() -> bool {
     }
 }
 
+pub use crate::core::model::OtherAccount;
+
+/// The account TuneKit runs as, if it isn't the one signed in to this Windows
+/// session. `None` when they match or either can't be determined.
+pub fn other_account() -> Option<OtherAccount> {
+    let (sid, running_as) = process_account()?;
+    let signed_in = session_account()?;
+    if running_as.eq_ignore_ascii_case(&signed_in) {
+        return None;
+    }
+    // Names can be spelled differently for one account (a renamed account keeps
+    // its sign-in name for the session); the SIDs settle it.
+    if account_sid(&signed_in).is_some_and(|s| s == sid) {
+        return None;
+    }
+    Some(OtherAccount {
+        running_as,
+        signed_in,
+    })
+}
+
+fn wstr(buf: &[u16]) -> String {
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..end])
+}
+
+fn qualified(domain: &str, user: &str) -> String {
+    if domain.is_empty() {
+        user.to_string()
+    } else {
+        format!(r"{domain}\{user}")
+    }
+}
+
+/// The SID bytes and `DOMAIN\user` of the account this process runs as.
+fn process_account() -> Option<(Vec<u8>, String)> {
+    use windows_sys::Win32::Security::{
+        GetLengthSid, LookupAccountSidW, SID_NAME_USE, TOKEN_USER, TokenUser,
+    };
+    // SAFETY: the token is closed; the buffer is sized by the first call and
+    // 8-byte aligned for TOKEN_USER; the SID points into that buffer, which
+    // outlives every use of it.
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return None;
+        }
+        let mut len = 0u32;
+        GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut len);
+        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+        let ok = len != 0
+            && GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len) != 0;
+        CloseHandle(token);
+        if !ok {
+            return None;
+        }
+        let sid = (*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid;
+        let sid_bytes =
+            std::slice::from_raw_parts(sid.cast::<u8>(), GetLengthSid(sid) as usize).to_vec();
+        let (mut name, mut domain) = ([0u16; 256], [0u16; 256]);
+        let (mut n, mut d) = (name.len() as u32, domain.len() as u32);
+        let mut kind: SID_NAME_USE = 0;
+        if LookupAccountSidW(
+            std::ptr::null(),
+            sid,
+            name.as_mut_ptr(),
+            &mut n,
+            domain.as_mut_ptr(),
+            &mut d,
+            &mut kind,
+        ) == 0
+        {
+            return None;
+        }
+        Some((sid_bytes, qualified(&wstr(&domain), &wstr(&name))))
+    }
+}
+
+/// `DOMAIN\user` signed in to this process's Windows session.
+fn session_account() -> Option<String> {
+    use windows_sys::Win32::System::RemoteDesktop::{
+        WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTS_INFO_CLASS, WTSDomainName,
+        WTSFreeMemory, WTSQuerySessionInformationW, WTSUserName,
+    };
+    let query = |class: WTS_INFO_CLASS| {
+        let mut buf: *mut u16 = std::ptr::null_mut();
+        let mut bytes = 0u32;
+        // SAFETY: WTS allocates the string; it is copied and then freed.
+        unsafe {
+            if WTSQuerySessionInformationW(
+                WTS_CURRENT_SERVER_HANDLE,
+                WTS_CURRENT_SESSION,
+                class,
+                &mut buf,
+                &mut bytes,
+            ) == 0
+                || buf.is_null()
+            {
+                return None;
+            }
+            let s = wstr(std::slice::from_raw_parts(buf, bytes as usize / 2));
+            WTSFreeMemory(buf.cast());
+            Some(s)
+        }
+    };
+    // No user (a service session): nothing to compare with.
+    let user = query(WTSUserName).filter(|u| !u.is_empty())?;
+    Some(qualified(&query(WTSDomainName).unwrap_or_default(), &user))
+}
+
+/// The SID bytes of a `DOMAIN\user` account.
+fn account_sid(account: &str) -> Option<Vec<u8>> {
+    use windows_sys::Win32::Security::{GetLengthSid, LookupAccountNameW, SID_NAME_USE};
+    let name = super::wide(account);
+    let mut sid = vec![0u8; 256];
+    let mut domain = [0u16; 256];
+    let (mut cb, mut d) = (sid.len() as u32, domain.len() as u32);
+    let mut kind: SID_NAME_USE = 0;
+    // SAFETY: buffers and their sizes are passed together; 256 bytes hold any SID.
+    // On success the size isn't updated, so the SID's own length is used.
+    unsafe {
+        if LookupAccountNameW(
+            std::ptr::null(),
+            name.as_ptr(),
+            sid.as_mut_ptr().cast(),
+            &mut cb,
+            domain.as_mut_ptr(),
+            &mut d,
+            &mut kind,
+        ) == 0
+        {
+            return None;
+        }
+        let len = GetLengthSid(sid.as_mut_ptr().cast()) as usize;
+        sid.truncate(len);
+    }
+    Some(sid)
+}
+
 fn system32(exe: &str) -> String {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     format!(r"{root}\System32\{exe}")
@@ -112,4 +251,18 @@ pub fn pick_program_dialog() -> Option<std::path::PathBuf> {
     rfd::FileDialog::new()
         .add_filter("Programs", &["exe"])
         .pick_file()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn account_name_and_sid_agree() {
+        let (sid, name) = process_account().expect("process account");
+        assert!(!name.is_empty());
+        // Looking the name back up gives the same SID, which is what
+        // `other_account` relies on when the two names are spelled differently.
+        assert_eq!(account_sid(&name), Some(sid));
+    }
 }

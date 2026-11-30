@@ -71,8 +71,19 @@ pub struct Layers {
     pub tilde: bool,
     /// Selected flag per group in [`GROUPS`].
     pub selected: Vec<Option<&'static str>>,
-    /// Flags we don't model, kept verbatim.
+    /// Flags kept verbatim: ones we don't model, and a second flag of a group that
+    /// already has one (such as `WIN8RTM` after `WIN7RTM`), which the UI can't show.
     pub extra: Vec<String>,
+}
+
+/// The group a flag belongs to, and its canonical spelling.
+fn group_of(flag: &str) -> Option<(usize, &'static str)> {
+    GROUPS.iter().enumerate().find_map(|(gi, g)| {
+        g.options
+            .iter()
+            .find(|(f, _)| f.eq_ignore_ascii_case(flag))
+            .map(|(f, _)| (gi, *f))
+    })
 }
 
 impl Layers {
@@ -91,28 +102,37 @@ impl Layers {
                     .get(i + 1)
                     .is_some_and(|n| n.eq_ignore_ascii_case("DPIUNAWARE"))
             {
-                out.set_flag("GDIDPISCALING DPIUNAWARE");
+                out.add_flag(&format!("{t} {}", tokens[i + 1]));
                 i += 2;
                 continue;
             }
             if t == "~" {
                 out.tilde = true;
-            } else if !out.set_flag(t) {
-                out.extra.push(t.to_string());
+            } else {
+                out.add_flag(t);
             }
             i += 1;
         }
         out
     }
 
-    fn set_flag(&mut self, flag: &str) -> bool {
-        for (gi, g) in GROUPS.iter().enumerate() {
-            if let Some((f, _)) = g.options.iter().find(|(f, _)| f.eq_ignore_ascii_case(flag)) {
-                self.selected[gi] = Some(f);
-                return true;
-            }
+    /// Selects a parsed flag in its group. A flag that is unknown, or whose group
+    /// already has a different flag, goes to [`Layers::extra`] so it isn't lost.
+    fn add_flag(&mut self, flag: &str) {
+        match group_of(flag) {
+            Some((gi, f)) if self.selected[gi].is_none() => self.selected[gi] = Some(f),
+            // The same flag twice means nothing more than once.
+            Some((gi, f)) if self.selected[gi] == Some(f) => {}
+            _ => self.extra.push(flag.to_string()),
         }
-        false
+    }
+
+    /// Sets group `gi` to `flag` (or off), as the user chose it. Other flags of the
+    /// same group kept in [`Layers::extra`] are dropped, since they would conflict.
+    pub fn select(&mut self, gi: usize, flag: Option<&'static str>) {
+        self.selected[gi] = flag;
+        self.extra
+            .retain(|x| group_of(x).is_none_or(|(group, _)| group != gi));
     }
 
     pub fn to_value(&self) -> String {
@@ -142,6 +162,36 @@ mod tests {
             l.to_value(),
             "~ RUNASADMIN GDIDPISCALING DPIUNAWARE WIN7RTM FOOBAR"
         );
+    }
+
+    #[test]
+    fn keeps_second_flag_of_a_group() {
+        // Two compatibility modes, two DPI overrides: the first is shown, the second
+        // is kept rather than dropped on the next write.
+        let l = Layers::parse("~ WIN7RTM WIN8RTM HIGHDPIAWARE gdidpiscaling dpiunaware");
+        assert_eq!(l.selected[8], Some("WIN7RTM"));
+        assert_eq!(l.selected[4], Some("HIGHDPIAWARE"));
+        assert_eq!(l.extra, vec!["WIN8RTM", "gdidpiscaling dpiunaware"]);
+        assert_eq!(
+            l.to_value(),
+            "~ HIGHDPIAWARE WIN7RTM WIN8RTM gdidpiscaling dpiunaware"
+        );
+        // A repeated flag collapses to one.
+        let l = Layers::parse("RUNASADMIN runasadmin");
+        assert!(l.extra.is_empty());
+        assert_eq!(l.to_value(), "RUNASADMIN");
+    }
+
+    #[test]
+    fn choosing_a_flag_replaces_conflicting_kept_ones() {
+        let mut l = Layers::parse("WIN7RTM WIN8RTM HIGHDPIAWARE DPIUNAWARE FOOBAR");
+        l.select(8, Some("WIN8RTM"));
+        assert_eq!(l.selected[8], Some("WIN8RTM"));
+        assert_eq!(l.extra, vec!["DPIUNAWARE", "FOOBAR"]);
+        l.select(4, None);
+        assert_eq!(l.selected[4], None);
+        assert_eq!(l.extra, vec!["FOOBAR"]);
+        assert_eq!(l.to_value(), "WIN8RTM FOOBAR");
     }
 
     #[test]

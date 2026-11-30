@@ -384,15 +384,28 @@ impl GpuSummary {
             .filter(|v| v.driver_url().is_some())
     }
 
-    /// RX 9000 series must not have ULPS disabled.
+    /// RDNA4 GPUs (Radeon RX 9000 series, Radeon AI PRO R9700) must not have
+    /// ULPS disabled.
     pub fn has_rdna4(&self) -> bool {
         self.amd_adapters()
-            .any(|a| is_amd_9000_series(&a.facts.name))
+            .any(|a| is_rdna4(a.device_id, &a.facts.name))
     }
 }
 
-pub fn is_amd_9000_series(name: &str) -> bool {
-    ["9050", "9060", "9070"].iter().any(|m| name.contains(m))
+/// PCI device ids of RDNA4 GPUs (pci.ids, 2026-11-30): Navi 48 is the RX 9070
+/// family (`7550`) and the Radeon AI PRO R9700 (`7551`); Navi 44 is the RX 9050
+/// and RX 9060 family (`7590`).
+const RDNA4_DEVICE_IDS: [u16; 3] = [0x7550, 0x7551, 0x7590];
+
+/// RDNA4 names, for ids not in the list above: `RX 9xxx` (desktop and mobile,
+/// such as `RX 9070M`) and `R9xxx` (Radeon AI PRO R9700). The older
+/// `Radeon R9 290` has a space after `R9` and doesn't match.
+static RDNA4_NAME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(RX\s*9\d{3}|R9\d{3})").unwrap());
+
+/// Whether an AMD adapter is RDNA4: by PCI device id, or else by name.
+pub fn is_rdna4(device_id: Option<u16>, name: &str) -> bool {
+    device_id.is_some_and(|d| RDNA4_DEVICE_IDS.contains(&d)) || RDNA4_NAME.is_match(name)
 }
 
 /// NVIDIA's release number from a Windows driver version: the last five digits
@@ -515,8 +528,30 @@ mod tests {
 
     #[test]
     fn rdna4_detection() {
-        assert!(is_amd_9000_series("AMD Radeon RX 9070 XT"));
-        assert!(!is_amd_9000_series("AMD Radeon RX 7900 XT"));
+        // By name.
+        assert!(is_rdna4(None, "AMD Radeon RX 9070 XT"));
+        assert!(is_rdna4(None, "AMD Radeon RX 9060 XT"));
+        assert!(is_rdna4(None, "AMD Radeon RX 9070M"));
+        assert!(is_rdna4(None, "AMD Radeon AI PRO R9700"));
+        assert!(!is_rdna4(None, "AMD Radeon RX 7900 XT"));
+        assert!(!is_rdna4(None, "AMD Radeon R9 290"));
+        assert!(!is_rdna4(None, "AMD Radeon RX 590"));
+        // By device id, whatever the name says.
+        assert!(is_rdna4(Some(0x7551), "Radeon Graphics"));
+        assert!(is_rdna4(Some(0x7590), ""));
+        assert!(!is_rdna4(Some(0x744C), "AMD Radeon RX 7900 XTX"));
+
+        // Matching only "9050", "9060" and "9070" in the name missed the R9700.
+        let s = GpuSummary::new(vec![facts(
+            "AMD Radeon AI PRO R9700",
+            r"PCI\VEN_1002&DEV_7551",
+        )]);
+        assert!(s.has_rdna4());
+        let s = GpuSummary::new(vec![facts(
+            "AMD Radeon RX 7900 XTX",
+            r"PCI\VEN_1002&DEV_744C",
+        )]);
+        assert!(!s.has_rdna4());
     }
 
     #[test]

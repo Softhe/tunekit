@@ -327,6 +327,9 @@ pub struct Scheme {
     pub guid: Guid,
     pub name: String,
     pub settings: Vec<Setting>,
+    /// Settings (or whole subgroups) that couldn't be read, as `what: error`.
+    /// They are left out of `settings` instead of failing the whole page.
+    pub unreadable: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -404,6 +407,29 @@ pub const KGROUP_PATH: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager
 pub struct Scheduling {
     pub reserved_cpu_sets: Option<u64>,
     pub small_processor_mask: Option<u64>,
+}
+
+/// TuneKit runs as a different account from the one signed in to the Windows
+/// session: someone typed another administrator's password into the UAC prompt.
+/// Per-user (HKCU) settings then change `running_as`, not `signed_in`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OtherAccount {
+    /// `DOMAIN\user` of the process.
+    pub running_as: String,
+    /// `DOMAIN\user` signed in to the session.
+    pub signed_in: String,
+}
+
+impl OtherAccount {
+    pub fn per_user_warning(&self) -> String {
+        format!(
+            "TuneKit runs as {}, but {} is signed in. Per-user settings (fullscreen direct \
+             flip, windowed games, current-user compatibility entries) change {} and don't \
+             affect {}. To change them for {}, sign in as an administrator, or use \
+             all-users settings where there are some.",
+            self.running_as, self.signed_in, self.running_as, self.signed_in, self.signed_in
+        )
+    }
 }
 
 #[derive(Debug, Clone)]
