@@ -44,7 +44,8 @@ Display (WARP).
 - Turning a graphics fix off restores the value it replaced. TuneKit saves that value under
   `Software\TuneKit\Restore` (in HKLM or HKCU, matching the fix) when the fix is first turned on, and
   removes the key again afterwards. Writing a fixed "off" value instead (such as `HwSchMode=2`)
-  would turn HAGS on for systems where it had been off by default.
+  would turn HAGS on for systems where it had been off by default. If another program changes the
+  value while the fix is on, turning the fix off still restores the value TuneKit saved.
 - Opening a page never writes anything. Stored values outside the range a device or power setting
   reports (for example a `MessageNumberLimit` above the device's maximum) are shown as they are, not
   clamped and saved.
@@ -117,7 +118,8 @@ Last updated 2026-11-30.
 **Build checks**
 
 - The code compiles with no warnings, and clippy is clean for both `x86_64-pc-windows-gnu` and
-  the host target. All 43 unit tests pass.
+  the host target. All unit tests pass: 44 on Windows, 43 elsewhere (one test covers
+  Windows-only code). CI runs the tests and clippy on pushes to main and on pull requests.
 - The release `.exe` was launched under Wine (Vulkan/lavapipe) and visited every page
   (`TUNEKIT_SHOTS`). No crashes. Display paths were read live. APIs that Wine doesn't implement
   (powrprof, memory-list info, multi-plane overlay caps) show inline errors instead of failing.
