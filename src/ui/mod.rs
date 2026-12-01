@@ -13,8 +13,14 @@ use std::sync::mpsc;
 use theme::*;
 
 pub fn run() -> eframe::Result {
+    let mut viewport = egui::ViewportBuilder::default();
+    // Title bar and taskbar icon; the .exe's own icon is a resource (build.rs).
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/tunekit.png"))
+    {
+        viewport = viewport.with_icon(icon);
+    }
     let mut options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
+        viewport: viewport
             .with_title("TuneKit")
             .with_inner_size([1180.0, 780.0])
             .with_min_inner_size([860.0, 560.0]),

@@ -1,2 +1,7 @@
 /target
 /dist
+
+# Signing secrets
+*.pfx
+*.p12
+metadata.json
