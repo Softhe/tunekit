@@ -260,7 +260,13 @@ pub fn ifeo(entries: &[IfeoExport], f: Format) -> String {
     } else {
         out.push_str("@echo off\r\nsetlocal\r\n\r\n");
     }
+    let mut skipped = 0;
     for e in entries {
+        // Key names come from the registry; see `exportable`.
+        if !exportable(&e.image) {
+            skipped += 1;
+            continue;
+        }
         let key = format!("HKEY_LOCAL_MACHINE\\{IFEO_PATH}\\{}\\PerfOptions", e.image);
         let values = [
             ("CpuPriorityClass", e.cpu_priority),
@@ -282,6 +288,7 @@ pub fn ifeo(entries: &[IfeoExport], f: Format) -> String {
         }
         out.push_str("\r\n");
     }
+    note_skipped(&mut out, f, skipped);
     if f == Format::Bat {
         out.push_str("endlocal\r\n");
     }
@@ -334,6 +341,36 @@ pub fn scheduling(
     out
 }
 
+/// Whether registry-derived text can go into an export safely. A `"` would close
+/// the quoted argument of a `.bat` command (batch has no escape for it there),
+/// so the rest of the name would run as commands with the rights of whoever
+/// runs the restore; a line break would start a new line of the `.bat` or
+/// `.reg`. No real file path contains these, so entries that do are left out.
+/// That matters because `HKCU\...\AppCompatFlags\Layers` is writable by any
+/// program the user runs, while the restore is typically run as administrator.
+fn exportable(s: &str) -> bool {
+    !s.contains(['"', '\r', '\n', '\0'])
+}
+
+/// A fixed note for entries [`exportable`] left out; it never repeats their text.
+fn note_skipped(out: &mut String, f: Format, skipped: usize) {
+    if skipped == 0 {
+        return;
+    }
+    let text =
+        format!("{skipped} entry(s) left out: their names or values contain quotes or line breaks");
+    match f {
+        Format::Reg => writeln_crlf(out, &format!("; {text}")),
+        Format::Bat => writeln_crlf(out, &format!("rem {text}")),
+    }
+    out.push_str("\r\n");
+}
+
+/// `.reg` string data: `\` and `"` escaped (only [`exportable`] text gets here).
+fn reg_sz(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
 /// `(hive key name, [(program path, layer value)])`
 pub fn compat(hives: &[(&str, Vec<(String, String)>)], f: Format) -> String {
     let mut out = String::new();
@@ -342,8 +379,17 @@ pub fn compat(hives: &[(&str, Vec<(String, String)>)], f: Format) -> String {
     } else {
         "@echo off\r\nsetlocal\r\n\r\n"
     });
+    let mut skipped = 0;
     for (hive, entries) in hives {
-        let entries: Vec<_> = entries.iter().filter(|(_, v)| !v.is_empty()).collect();
+        let entries: Vec<_> = entries
+            .iter()
+            .filter(|(_, v)| !v.is_empty())
+            .filter(|(n, v)| {
+                let ok = exportable(n) && exportable(v);
+                skipped += usize::from(!ok);
+                ok
+            })
+            .collect();
         if entries.is_empty() {
             continue;
         }
@@ -354,8 +400,10 @@ pub fn compat(hives: &[(&str, Vec<(String, String)>)], f: Format) -> String {
         for (name, value) in entries {
             match f {
                 Format::Reg => {
-                    let esc = name.replace('\\', "\\\\").replace('"', "\\\"");
-                    writeln_crlf(&mut out, &format!("\"{esc}\"=\"{value}\""));
+                    writeln_crlf(
+                        &mut out,
+                        &format!("\"{}\"=\"{}\"", reg_sz(name), reg_sz(value)),
+                    );
                 }
                 Format::Bat => writeln_crlf(
                     &mut out,
@@ -369,6 +417,7 @@ pub fn compat(hives: &[(&str, Vec<(String, String)>)], f: Format) -> String {
         }
         out.push_str("\r\n");
     }
+    note_skipped(&mut out, f, skipped);
     if f == Format::Bat {
         out.push_str("endlocal\r\n");
     }
@@ -519,6 +568,41 @@ mod tests {
             Format::Reg,
         );
         assert!(s.contains(r#""C:\\Games\\a.exe"="~ RUNASADMIN""#));
+    }
+
+    #[test]
+    fn hostile_registry_names_are_left_out_of_exports() {
+        // Any program the user runs can write HKCU Layers; the export is run as
+        // administrator. A quote must not let a name escape its argument.
+        let evil = r#"C:\Games\" & calc & ".exe"#;
+        let hives = [(
+            "HKEY_CURRENT_USER",
+            vec![
+                (evil.to_string(), "~ RUNASADMIN".to_string()),
+                (
+                    r"C:\ok.exe".to_string(),
+                    "~ RUNASADMIN\r\n[HKEY_X]".to_string(),
+                ),
+                (r"C:\Games\a.exe".to_string(), "~ RUNASADMIN".to_string()),
+            ],
+        )];
+        for f in [Format::Bat, Format::Reg] {
+            let s = compat(&hives, f);
+            assert!(!s.contains("calc"), "{f:?}");
+            assert!(!s.contains("HKEY_X"), "{f:?}");
+            assert!(!s.contains("ok.exe"), "{f:?}");
+            assert!(s.contains("2 entry(s) left out"), "{f:?}");
+            assert!(s.contains(r"a.exe"), "{f:?}");
+        }
+        let s = ifeo(
+            &[IfeoExport {
+                image: "x\" & calc & \".exe".into(),
+                ..Default::default()
+            }],
+            Format::Bat,
+        );
+        assert!(!s.contains("calc"));
+        assert!(s.contains("rem 1 entry(s) left out"));
     }
 
     #[test]
