@@ -54,6 +54,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .iter()
         .map(|s| (s.guid, s.name.clone()))
         .collect();
+    let unreadable: Vec<String> = st
+        .schemes
+        .iter()
+        .find(|s| s.guid == selected)
+        .map(|s| s.unreadable.clone())
+        .unwrap_or_default();
 
     widgets::card(ui, |ui| {
         ui.horizontal(|ui| {
@@ -99,6 +105,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             .small()
             .color(FAINT),
         );
+        if !unreadable.is_empty() {
+            ui.label(
+                RichText::new(
+                    "Some settings of this plan couldn't be read and aren't shown (hover for details)",
+                )
+                .small()
+                .color(WARN),
+            )
+            .on_hover_text(unreadable.join("\n"));
+        }
     });
     ui.add_space(12.0);
 

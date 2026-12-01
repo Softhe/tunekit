@@ -253,6 +253,9 @@ pub struct App {
     /// Whether an icon font was found (Windows ships one).
     icons: bool,
     elevated: bool,
+    /// Set when TuneKit runs as another account than the signed-in user, so
+    /// per-user settings would change that other account.
+    other_account: Option<sys::shell::OtherAccount>,
     toasts: Vec<Toast>,
     confirm: Option<Confirm>,
     /// Human-readable list of applied changes that need a restart.
@@ -291,6 +294,7 @@ impl App {
             page: settings.page,
             icons,
             elevated: sys::shell::is_elevated(),
+            other_account: sys::shell::other_account(),
             toasts: Vec::new(),
             confirm: None,
             reboot_pending: Vec::new(),
@@ -406,6 +410,11 @@ impl App {
             widgets::pill(ui, "Administrator", OK);
         } else {
             widgets::pill(ui, "Not elevated — read only", WARN);
+        }
+        if let Some(a) = &self.other_account {
+            ui.add_space(4.0);
+            widgets::pill(ui, &format!("Running as {}", a.running_as), WARN)
+                .on_hover_text(a.per_user_warning());
         }
         ui.add_space(4.0);
         if ui

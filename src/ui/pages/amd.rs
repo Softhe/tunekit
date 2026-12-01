@@ -98,7 +98,7 @@ fn ulps_row(app: &mut App, ui: &mut egui::Ui, rdna4: bool) {
         ui,
         "Ultra Low Power State (ULPS)",
         "Lets idle AMD GPUs power down. Turning it off can fix black screens, multi-monitor wake problems and \
-         driver crashes on older Radeon cards. Never turn it off on Radeon RX 9000 series.",
+         driver crashes on older Radeon cards. Never turn it off on RDNA4 (Radeon RX 9000 series, AI PRO R9700).",
         &badges,
         |ui| {
             widgets::help(ui, WIKI_ULPS);
@@ -111,7 +111,7 @@ fn ulps_row(app: &mut App, ui: &mut egui::Ui, rdna4: bool) {
     if !on && rdna4 {
         app.toast(
             ToastKind::Error,
-            "ULPS stays on: disabling it on Radeon RX 9000 series causes instability and crashes.",
+            "ULPS stays on: disabling it on RDNA4 GPUs (RX 9000 series, AI PRO R9700) causes instability and crashes.",
         );
         return;
     }

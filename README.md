@@ -17,7 +17,7 @@ Display (WARP).
 |---|---|---|
 | Overview | Adapter detection (SetupAPI/cfgmgr32), vendor/iGPU/virtual classification, primary GPU, driver download link, fix status | MPO-GPU-FIX `GPUDetection` |
 | Graphics fixes | MPO (`OverlayTestMode=5`), `OverlayMinFPS=0`, `DisableOverlays=1`, HAGS (`HwSchMode`), `TdrDelay=10`, `TdrLevel`, force direct flip (`GameDVR_FSEBehaviorMode=2`), disable optimizations for windowed games (`SwapEffectUpgradeEnable=0` in `DirectXUserGlobalSettings`, new) | MPO-GPU-FIX `UIHandles` |
-| AMD driver | ULPS (`EnableUlps` + `EnableUlps_NA`, blocked on RX 9000), shader cache (binary and string formats), DX9/DX11 Navi UMD switch with adapter restart, legacy RadeonSettings.exe fix | MPO-GPU-FIX `ULPS`, `SHADERCACHE`, `DXHandler`, `RadeonConflictHelper` |
+| AMD driver | ULPS (`EnableUlps` + `EnableUlps_NA`, blocked on RDNA4: RX 9000 series and Radeon AI PRO R9700, matched by PCI device id), shader cache (binary and string formats), DX9/DX11 Navi UMD switch with adapter restart, legacy RadeonSettings.exe fix | MPO-GPU-FIX `ULPS`, `SHADERCACHE`, `DXHandler`, `RadeonConflictHelper` |
 | Interrupts | MSI on/off, message limit, device priority, policy, affinity mask, HD Audio filter (replaces the HDAUDBUS window), `.reg`/`.bat` export | Windows MultiTool `PCI_IRQs`; MPO-GPU-FIX `bsodfix` |
 | Displays | Active paths, timings, pixel format, MPO plane caps | Windows MultiTool `DISPLAY_INFO` |
 | Power plans | All schemes, every setting including hidden ones, AC/DC values, activate, `.pow` export | Windows MultiTool `POWER_SETTINGS` |
@@ -36,8 +36,16 @@ Display (WARP).
 - The legacy RadeonSettings.exe rename is now an explicit, confirmed action. The original did it
   silently at startup.
 - Compatibility flags the UI doesn't model are kept when you edit an entry. The original dropped
-  them, and also never parsed the two-word `GDIDPISCALING DPIUNAWARE`.
+  them, and also never parsed the two-word `GDIDPISCALING DPIUNAWARE`. A second flag of an option
+  the UI shows as one choice (such as `WIN8RTM` after `WIN7RTM`) is kept too, until you pick a
+  value for that option.
 - Writing a power setting re-applies only the active plan. The original made the edited plan active.
+- A power setting that can't be read is left out with a note on the Power page, instead of failing
+  the whole page.
+- When TuneKit runs as a different account than the one signed in (another administrator's password
+  typed into the UAC prompt), per-user settings change that other account. The sidebar, the per-user
+  graphics fixes and the compatibility page then say so. In demo mode,
+  `TUNEKIT_MOCK_OTHER_ACCOUNT=1` previews this.
 - Display modes are looked up by `modeInfoIdx`, not by `id`.
 - Settings that need a restart are collected in a "Restart required" banner, and restarting asks for
   confirmation.
@@ -118,7 +126,7 @@ Last updated 2026-11-30.
 **Build checks**
 
 - The code compiles with no warnings, and clippy is clean for both `x86_64-pc-windows-gnu` and
-  the host target. All unit tests pass: 44 on Windows, 43 elsewhere (one test covers
+  the host target. All unit tests pass: 47 on Windows, 45 elsewhere (two tests cover
   Windows-only code). CI runs the tests and clippy on pushes to main and on pull requests.
 - The release `.exe` was launched under Wine (Vulkan/lavapipe) and visited every page
   (`TUNEKIT_SHOTS`). No crashes. Display paths were read live. APIs that Wine doesn't implement

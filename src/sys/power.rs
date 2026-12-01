@@ -94,121 +94,155 @@ fn friendly_name(scheme: Option<&GUID>, subgroup: Option<&GUID>, setting: Option
     .unwrap_or_default()
 }
 
+/// Reads every setting of one subgroup (`None`: settings outside any subgroup).
+/// A setting that can't be read is listed in `unreadable` and left out, so one
+/// odd setting (from a driver or an older Windows) doesn't hide all the others.
 fn settings(
     scheme: &GUID,
     subgroup: Option<&GUID>,
     subgroup_name: &str,
     out: &mut Vec<Setting>,
+    unreadable: &mut Vec<String>,
 ) -> io::Result<()> {
-    let sg = opt_ptr(subgroup);
     for setting in enumerate(Some(scheme), subgroup, ACCESS_INDIVIDUAL_SETTING)? {
-        let (mut ac, mut dc) = (0u32, 0u32);
-        // SAFETY: valid GUID pointers and out params throughout.
-        unsafe {
-            check(PowerReadACValueIndex(
-                std::ptr::null_mut(),
-                scheme,
-                sg,
-                &setting,
-                &mut ac,
-            ))?;
-            check(PowerReadDCValueIndex(
-                std::ptr::null_mut(),
-                scheme,
-                sg,
-                &setting,
-                &mut dc,
-            ))?;
+        match read_setting(scheme, subgroup, subgroup_name, setting) {
+            Ok(s) => out.push(s),
+            Err(e) => {
+                let name = friendly_name(Some(scheme), subgroup, Some(&setting));
+                let what = if name.is_empty() {
+                    Guid::from_sys(&setting).to_string()
+                } else {
+                    name
+                };
+                unreadable.push(format!("{subgroup_name} / {what}: {e}"));
+            }
         }
-        let description = read_string(|b, s| unsafe {
-            PowerReadDescription(std::ptr::null_mut(), scheme, sg, &setting, b, s)
-        })
-        .unwrap_or_default();
-
-        let mut min = 0u32;
-        let kind =
-            if unsafe { PowerReadValueMin(std::ptr::null_mut(), sg, &setting, &mut min) } == 0 {
-                let (mut max, mut inc) = (0u32, 0u32);
-                unsafe {
-                    check(PowerReadValueMax(
-                        std::ptr::null_mut(),
-                        sg,
-                        &setting,
-                        &mut max,
-                    ))?;
-                    check(PowerReadValueIncrement(
-                        std::ptr::null_mut(),
-                        sg,
-                        &setting,
-                        &mut inc,
-                    ))?;
-                }
-                let unit = read_string(|b, s| unsafe {
-                    PowerReadValueUnitsSpecifier(std::ptr::null_mut(), sg, &setting, b, s)
-                })
-                .unwrap_or_default();
-                Kind::Range {
-                    min,
-                    max,
-                    increment: inc.max(1),
-                    unit,
-                }
-            } else {
-                let mut options = Vec::new();
-                for i in 0.. {
-                    let mut size = 0u32;
-                    let r = unsafe {
-                        PowerReadPossibleFriendlyName(
-                            std::ptr::null_mut(),
-                            sg,
-                            &setting,
-                            i,
-                            std::ptr::null_mut(),
-                            &mut size,
-                        )
-                    };
-                    if r != 0 {
-                        break;
-                    }
-                    let name = read_string(|b, s| unsafe {
-                        PowerReadPossibleFriendlyName(std::ptr::null_mut(), sg, &setting, i, b, s)
-                    })?;
-                    let desc = read_string(|b, s| unsafe {
-                        PowerReadPossibleDescription(std::ptr::null_mut(), sg, &setting, i, b, s)
-                    })
-                    .unwrap_or_default();
-                    options.push((i, name, desc));
-                }
-                Kind::Options(options)
-            };
-
-        out.push(Setting {
-            guid: Guid::from_sys(&setting),
-            subgroup: subgroup.map_or(NO_SUBGROUP, Guid::from_sys),
-            subgroup_name: subgroup_name.to_string(),
-            name: friendly_name(Some(scheme), subgroup, Some(&setting)),
-            description,
-            kind,
-            ac,
-            dc,
-        });
     }
     Ok(())
+}
+
+fn read_setting(
+    scheme: &GUID,
+    subgroup: Option<&GUID>,
+    subgroup_name: &str,
+    setting: GUID,
+) -> io::Result<Setting> {
+    let sg = opt_ptr(subgroup);
+    let (mut ac, mut dc) = (0u32, 0u32);
+    // SAFETY: valid GUID pointers and out params throughout.
+    unsafe {
+        check(PowerReadACValueIndex(
+            std::ptr::null_mut(),
+            scheme,
+            sg,
+            &setting,
+            &mut ac,
+        ))?;
+        check(PowerReadDCValueIndex(
+            std::ptr::null_mut(),
+            scheme,
+            sg,
+            &setting,
+            &mut dc,
+        ))?;
+    }
+    let description = read_string(|b, s| unsafe {
+        PowerReadDescription(std::ptr::null_mut(), scheme, sg, &setting, b, s)
+    })
+    .unwrap_or_default();
+
+    let mut min = 0u32;
+    let kind = if unsafe { PowerReadValueMin(std::ptr::null_mut(), sg, &setting, &mut min) } == 0 {
+        let (mut max, mut inc) = (0u32, 0u32);
+        unsafe {
+            check(PowerReadValueMax(
+                std::ptr::null_mut(),
+                sg,
+                &setting,
+                &mut max,
+            ))?;
+            check(PowerReadValueIncrement(
+                std::ptr::null_mut(),
+                sg,
+                &setting,
+                &mut inc,
+            ))?;
+        }
+        let unit = read_string(|b, s| unsafe {
+            PowerReadValueUnitsSpecifier(std::ptr::null_mut(), sg, &setting, b, s)
+        })
+        .unwrap_or_default();
+        Kind::Range {
+            min,
+            max,
+            increment: inc.max(1),
+            unit,
+        }
+    } else {
+        let mut options = Vec::new();
+        for i in 0.. {
+            let mut size = 0u32;
+            let r = unsafe {
+                PowerReadPossibleFriendlyName(
+                    std::ptr::null_mut(),
+                    sg,
+                    &setting,
+                    i,
+                    std::ptr::null_mut(),
+                    &mut size,
+                )
+            };
+            if r != 0 {
+                break;
+            }
+            let name = read_string(|b, s| unsafe {
+                PowerReadPossibleFriendlyName(std::ptr::null_mut(), sg, &setting, i, b, s)
+            })?;
+            let desc = read_string(|b, s| unsafe {
+                PowerReadPossibleDescription(std::ptr::null_mut(), sg, &setting, i, b, s)
+            })
+            .unwrap_or_default();
+            options.push((i, name, desc));
+        }
+        Kind::Options(options)
+    };
+
+    Ok(Setting {
+        guid: Guid::from_sys(&setting),
+        subgroup: subgroup.map_or(NO_SUBGROUP, Guid::from_sys),
+        subgroup_name: subgroup_name.to_string(),
+        name: friendly_name(Some(scheme), subgroup, Some(&setting)),
+        description,
+        kind,
+        ac,
+        dc,
+    })
 }
 
 pub fn load() -> io::Result<PowerState> {
     let mut schemes = Vec::new();
     for scheme in enumerate(None, None, ACCESS_SCHEME)? {
-        let mut list = Vec::new();
-        settings(&scheme, None, "General", &mut list)?;
-        for sg in enumerate(Some(&scheme), None, ACCESS_SUBGROUP)? {
-            let name = friendly_name(Some(&scheme), Some(&sg), None);
-            settings(&scheme, Some(&sg), &name, &mut list)?;
+        let (mut list, mut unreadable) = (Vec::new(), Vec::new());
+        if let Err(e) = settings(&scheme, None, "General", &mut list, &mut unreadable) {
+            unreadable.push(format!("General: {e}"));
+        }
+        match enumerate(Some(&scheme), None, ACCESS_SUBGROUP) {
+            Ok(subgroups) => {
+                for sg in subgroups {
+                    let name = friendly_name(Some(&scheme), Some(&sg), None);
+                    if let Err(e) = settings(&scheme, Some(&sg), &name, &mut list, &mut unreadable)
+                    {
+                        unreadable.push(format!("{name}: {e}"));
+                    }
+                }
+            }
+            Err(e) => unreadable.push(format!("Subgroups: {e}")),
         }
         schemes.push(Scheme {
             guid: Guid::from_sys(&scheme),
             name: friendly_name(Some(&scheme), None, None),
             settings: list,
+            unreadable,
         });
     }
     let mut active: *mut GUID = std::ptr::null_mut();
