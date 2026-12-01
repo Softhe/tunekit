@@ -1,0 +1,11 @@
+# Keeps the SHA-pinned actions in .github/workflows up to date, so a deprecated
+# runtime (like Node.js 20) is caught by a pull request rather than a warning.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ['*']
