@@ -4,6 +4,8 @@ use crate::sys::memory::{self, Hotkey};
 use crate::ui::theme::*;
 use crate::ui::{HotkeyBinding, widgets};
 use egui::{Color32, RichText};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const MOD_ALT: u32 = 0x1;
@@ -16,6 +18,9 @@ pub struct State {
     fetched: Option<Instant>,
     capturing: bool,
     hotkey: Option<Hotkey>,
+    /// Set while a command runs on its background thread.
+    busy: Arc<AtomicBool>,
+    was_busy: bool,
 }
 
 impl State {
@@ -29,7 +34,21 @@ const C_MODIFIED: Color32 = Color32::from_rgb(0xe0, 0x8e, 0x45);
 const C_STANDBY: Color32 = Color32::from_rgb(0x3e, 0xc9, 0xb6);
 const C_FREE: Color32 = Color32::from_rgb(0x4a, 0x52, 0x5e);
 
+/// Called on every frame the Memory page isn't shown. A key capture left open
+/// there would otherwise keep the hotkey unregistered until the page is revisited.
+pub fn leave(app: &mut App, ctx: &egui::Context) {
+    if app.memory.capturing {
+        app.memory.capturing = false;
+        app.restore_hotkey(ctx);
+    }
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    let busy = app.memory.busy.load(Ordering::Acquire);
+    if app.memory.was_busy && !busy {
+        app.memory.refresh_now();
+    }
+    app.memory.was_busy = busy;
     if app
         .memory
         .fetched
@@ -117,10 +136,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
                 first = false;
                 let clicked = widgets::row(ui, cmd.label(), cmd.summary(), &[], |ui| {
-                    ui.button("Run").clicked()
+                    ui.add_enabled(!busy, egui::Button::new("Run")).clicked()
                 });
                 if clicked {
-                    run(app, cmd);
+                    run(app, ui.ctx(), cmd);
                 }
             }
         },
@@ -129,25 +148,29 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     hotkey_section(app, ui);
 }
 
-fn run(app: &mut App, cmd: MemoryCommand) {
+/// Runs a command on a background thread: emptying working sets or flushing the
+/// modified list can take seconds, which would freeze the window.
+fn run(app: &mut App, ctx: &egui::Context, cmd: MemoryCommand) {
     let before = app
         .memory
         .lists
         .as_ref()
         .and_then(|r| r.as_ref().ok())
         .map(MemoryLists::free_total);
-    match memory::run(cmd) {
-        Ok(()) => {
+    let busy = Arc::clone(&app.memory.busy);
+    busy.store(true, Ordering::Release);
+    app.background(ctx, move || {
+        let result = memory::run(cmd).map(|()| {
             let after = memory::lists().ok();
             let gained = match (before, after.map(|m| m.free_total())) {
                 (Some(b), Some(a)) if a > b => format!(" — freed {}", format_bytes(a - b)),
                 _ => String::new(),
             };
-            app.toast(ToastKind::Success, format!("{} done{gained}", cmd.label()));
-            app.memory.refresh_now();
-        }
-        Err(e) => app.toast(ToastKind::Error, format!("{}: {e}", cmd.label())),
-    }
+            format!("{} done{gained}", cmd.label())
+        });
+        busy.store(false, Ordering::Release);
+        result.map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", cmd.label())))
+    });
 }
 
 fn hotkey_section(app: &mut App, ui: &mut egui::Ui) {
@@ -232,6 +255,16 @@ fn capture(app: &mut App, ui: &mut egui::Ui) {
             label.push_str("Shift+");
         }
         label.push_str(key.name());
+        if !allowed_hotkey(mods, vk) {
+            app.toast(
+                ToastKind::Info,
+                format!(
+                    "{label} alone would stop that key working in other programs. \
+                     Hold Ctrl or Alt with it, or use an F key."
+                ),
+            );
+            continue;
+        }
         app.settings.hotkey = Some(HotkeyBinding {
             modifiers: mods,
             vk,
@@ -242,6 +275,15 @@ fn capture(app: &mut App, ui: &mut egui::Ui) {
         app.restore_hotkey(ui.ctx());
         return;
     }
+}
+
+/// Whether a binding is safe to register globally. A global hotkey takes the key
+/// away from every other program, so a letter, digit or editing key needs Ctrl or
+/// Alt (Shift alone would still swallow capital letters). F1–F24 may stand alone.
+fn allowed_hotkey(modifiers: u32, vk: u32) -> bool {
+    const VK_F1: u32 = 0x70;
+    const VK_F24: u32 = 0x87;
+    modifiers & (MOD_CONTROL | MOD_ALT) != 0 || (VK_F1..=VK_F24).contains(&vk)
 }
 
 /// Virtual-key code for keys that make sensible global hotkeys.
@@ -281,6 +323,19 @@ impl App {
         else {
             return;
         };
+        // Bindings saved before this check existed may be a bare letter.
+        if !allowed_hotkey(b.modifiers, b.vk) {
+            self.settings.hotkey_enabled = false;
+            self.toast(
+                ToastKind::Error,
+                format!(
+                    "Hotkey {} was turned off: without Ctrl or Alt it would block that key in \
+                     other programs. Bind a new key.",
+                    b.label
+                ),
+            );
+            return;
+        }
         let tx = self.events_sender();
         let ctx2 = ctx.clone();
         let on_press = move || {
@@ -301,5 +356,23 @@ impl App {
                 self.toast(ToastKind::Error, format!("{}: {e}", b.label));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hotkeys_that_would_block_typing_are_refused() {
+        let key = |k| vk_code(k).expect("bindable");
+        assert!(!allowed_hotkey(0, key(egui::Key::A)));
+        assert!(!allowed_hotkey(MOD_SHIFT, key(egui::Key::A)));
+        assert!(!allowed_hotkey(0, key(egui::Key::Num5)));
+        assert!(!allowed_hotkey(MOD_SHIFT, key(egui::Key::Delete)));
+        assert!(allowed_hotkey(MOD_CONTROL, key(egui::Key::A)));
+        assert!(allowed_hotkey(MOD_ALT | MOD_SHIFT, key(egui::Key::Home)));
+        assert!(allowed_hotkey(0, key(egui::Key::F1)));
+        assert!(allowed_hotkey(0, key(egui::Key::F24)));
     }
 }

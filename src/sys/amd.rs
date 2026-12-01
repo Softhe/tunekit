@@ -8,7 +8,7 @@ pub use crate::core::model::{DxStatus, ShaderCacheStatus, UlpsState};
 use crate::core::shader_cache::{self, ShaderCache, Stored};
 use crate::core::tweaks::Root::LocalMachine as HKLM;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use winreg::enums::{REG_BINARY, REG_SZ};
 
 const CLASS_GUID_PATH: &str = r"Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
@@ -16,9 +16,19 @@ const CLASS_GUID_PATH: &str = r"Control\Class\{4d36e968-e325-11ce-bfc1-08002be10
 /// aliases ControlSet001 but not always (e.g. after last-known-good boots).
 const CONTROL_SETS: [&str; 2] = [r"SYSTEM\CurrentControlSet", r"SYSTEM\ControlSet001"];
 
+/// Whether ControlSet001 is a separate control set from CurrentControlSet.
+/// Usually it isn't (`Select\Current` is 1); counting it again would list,
+/// count and write every profile twice. Unknown counts as separate.
+fn control_set_001_is_separate() -> bool {
+    reg::dword(HKLM, r"SYSTEM\Select", "Current")
+        .ok()
+        .flatten()
+        .is_none_or(|current| current != 1)
+}
+
 /// Full registry paths of AMD class profiles (`...\Class\{guid}\0000`).
 pub fn amd_profiles(all_control_sets: bool) -> Vec<String> {
-    let sets = if all_control_sets {
+    let sets = if all_control_sets && control_set_001_is_separate() {
         &CONTROL_SETS[..]
     } else {
         &CONTROL_SETS[..1]
@@ -75,27 +85,44 @@ pub fn ulps_state() -> UlpsState {
 
 /// Writes EnableUlps (and the EnableUlps_NA string mirror AMD uses to restore it)
 /// only where the driver already defines them.
+///
+/// A profile that can't be read or written doesn't stop the others, so all of
+/// them end up in the same state where possible. Fails if any profile failed:
+/// a partly applied change must not be reported as done.
 pub fn set_ulps(enabled: bool) -> io::Result<usize> {
+    let profiles = amd_profiles(true);
     let mut changed = 0;
-    let mut last_err = None;
-    for p in amd_profiles(true) {
-        if reg::raw(HKLM, &p, "EnableUlps")?.is_some() {
-            match reg::set_dword(HKLM, &p, "EnableUlps", u32::from(enabled)) {
+    let mut failures = Vec::new();
+    for p in &profiles {
+        let index = p.rsplit_once('\\').map_or(p.as_str(), |(_, i)| i);
+        let mut fail = |what: &str, e: io::Error| failures.push(format!("{index} {what}: {e}"));
+        match reg::raw(HKLM, p, "EnableUlps") {
+            Ok(Some(_)) => match reg::set_dword(HKLM, p, "EnableUlps", u32::from(enabled)) {
                 Ok(()) => changed += 1,
-                Err(e) => last_err = Some(e),
-            }
+                Err(e) => fail("EnableUlps", e),
+            },
+            Ok(None) => {}
+            Err(e) => fail("EnableUlps", e),
         }
-        if reg::raw(HKLM, &p, "EnableUlps_NA")?.is_some() {
-            if let Err(e) =
-                reg::set_string(HKLM, &p, "EnableUlps_NA", if enabled { "1" } else { "0" })
-            {
-                last_err = Some(e);
+        let na = if enabled { "1" } else { "0" };
+        match reg::raw(HKLM, p, "EnableUlps_NA") {
+            Ok(Some(_)) => {
+                if let Err(e) = reg::set_string(HKLM, p, "EnableUlps_NA", na) {
+                    fail("EnableUlps_NA", e);
+                }
             }
+            Ok(None) => {}
+            Err(e) => fail("EnableUlps_NA", e),
         }
     }
-    match (changed, last_err) {
-        (0, Some(e)) => Err(e),
-        _ => Ok(changed),
+    if failures.is_empty() {
+        Ok(changed)
+    } else {
+        Err(io::Error::other(format!(
+            "changed {changed} of {} profile(s); failed: {}",
+            profiles.len(),
+            failures.join("; ")
+        )))
     }
 }
 
@@ -201,19 +228,27 @@ pub fn profile_path(driver_key: &str) -> Option<String> {
 
 // ---------------------------------------------------- RadeonSettings conflict
 
-const CNEXT: &str = r"C:\Program Files\AMD\CNext\CNext";
+/// `Program Files\AMD\CNext\CNext`, on whichever drive Windows is installed.
+/// `ProgramW6432` names the 64-bit folder even from a 32-bit process.
+fn cnext() -> PathBuf {
+    std::env::var_os("ProgramW6432")
+        .or_else(|| std::env::var_os("ProgramFiles"))
+        .map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from)
+        .join(r"AMD\CNext\CNext")
+}
 
 /// True if both modern RadeonSoftware.exe and the legacy RadeonSettings.exe are
 /// installed; the old panel fights Adrenalin over registry values.
 pub fn legacy_radeon_settings_present() -> bool {
-    Path::new(CNEXT).join("RadeonSoftware.exe").is_file()
-        && Path::new(CNEXT).join("RadeonSettings.exe").is_file()
+    let dir = cnext();
+    dir.join("RadeonSoftware.exe").is_file() && dir.join("RadeonSettings.exe").is_file()
 }
 
 /// Stops the legacy panel and renames it to `.bak`.
 pub fn neutralize_legacy_radeon_settings() -> io::Result<()> {
-    let old = Path::new(CNEXT).join("RadeonSettings.exe");
-    let backup = Path::new(CNEXT).join("RadeonSettings.exe.bak");
+    let dir = cnext();
+    let old = dir.join("RadeonSettings.exe");
+    let backup = dir.join("RadeonSettings.exe.bak");
     if backup.exists() {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,

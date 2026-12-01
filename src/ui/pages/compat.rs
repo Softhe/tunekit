@@ -18,7 +18,7 @@ pub fn export(app: &App, f: Format) -> Option<String> {
     let hive = |r: Root| -> Vec<(String, String)> {
         entries
             .iter()
-            .filter(|e| e.root == r)
+            .filter(|e| e.root == r && e.layers.has_flags())
             .map(|e| (e.program.clone(), e.layers.to_value()))
             .collect()
     };
@@ -101,6 +101,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 let active = e.layers.selected.iter().flatten().count();
                 if active > 0 {
                     widgets::pill(ui, &format!("{active} option(s)"), ACCENT);
+                } else if !e.layers.has_flags() {
+                    widgets::pill(ui, "Not saved until an option is on", FAINT);
                 }
             });
             ui.label(RichText::new(&e.program).small().color(FAINT));
@@ -172,7 +174,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if let Some((i, layers)) = write {
         let mut e = entries[i].clone();
         e.layers = layers;
-        if app.report(&e.program, policy::write_compat(&e)) {
+        // With every option off there is nothing to store; a lone "~" would be
+        // an empty entry. The card stays so options can be turned back on.
+        let r = if e.layers.has_flags() {
+            policy::write_compat(&e)
+        } else {
+            policy::delete_compat(&e)
+        };
+        if app.report(&e.program, r) {
             if let Some(slot) = app.compat.data.ready_mut().and_then(|l| l.get_mut(i)) {
                 *slot = e;
             }
@@ -208,16 +217,15 @@ fn add(app: &mut App, program: String) {
         app.toast(ToastKind::Info, "That program is already listed");
         return;
     }
+    // Listed only: nothing is written until an option is turned on, so adding a
+    // program and leaving it doesn't store an empty "~" entry.
     let mut layers = Layers::parse("");
     layers.tilde = true;
-    let e = CompatEntry {
-        root,
-        program,
-        layers,
-    };
-    if app.report(&e.program, policy::write_compat(&e)) {
-        if let Some(l) = app.compat.data.ready_mut() {
-            l.push(e);
-        }
+    if let Some(l) = app.compat.data.ready_mut() {
+        l.push(CompatEntry {
+            root,
+            program,
+            layers,
+        });
     }
 }

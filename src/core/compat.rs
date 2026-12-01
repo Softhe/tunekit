@@ -135,6 +135,12 @@ impl Layers {
             .retain(|x| group_of(x).is_none_or(|(group, _)| group != gi));
     }
 
+    /// Whether any flag is set. Without one there is nothing to store: a value of
+    /// just `~` changes nothing, so the entry is removed rather than written.
+    pub fn has_flags(&self) -> bool {
+        self.selected.iter().any(Option::is_some) || !self.extra.is_empty()
+    }
+
     pub fn to_value(&self) -> String {
         let mut parts: Vec<&str> = Vec::new();
         if self.tilde {
@@ -197,5 +203,16 @@ mod tests {
     #[test]
     fn empty_round_trip() {
         assert_eq!(Layers::parse("").to_value(), "");
+    }
+
+    #[test]
+    fn flags_present() {
+        assert!(!Layers::parse("").has_flags());
+        assert!(!Layers::parse("~").has_flags());
+        assert!(Layers::parse("~ RUNASADMIN").has_flags());
+        assert!(Layers::parse("FOOBAR").has_flags());
+        let mut l = Layers::parse("~ RUNASADMIN");
+        l.select(1, None);
+        assert!(!l.has_flags());
     }
 }

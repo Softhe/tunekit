@@ -126,6 +126,12 @@ fn bat_mask(out: &mut String, key: &str, name: &str, v: Option<u64>) {
     }
 }
 
+/// Text inside a quoted batch argument: `cmd` still expands `%name%` there, so a
+/// path such as `C:\Games\100%\a.exe` must have each `%` doubled to survive.
+fn bat_literal(s: &str) -> String {
+    s.replace('%', "%%")
+}
+
 fn writeln_crlf(out: &mut String, line: &str) {
     let _ = write!(out, "{line}\r\n");
 }
@@ -270,7 +276,7 @@ pub fn ifeo(entries: &[IfeoExport], f: Format) -> String {
             }
             Format::Bat => {
                 for (n, v) in values {
-                    bat_dword(&mut out, &key, n, v);
+                    bat_dword(&mut out, &bat_literal(&key), n, v);
                 }
             }
         }
@@ -353,7 +359,11 @@ pub fn compat(hives: &[(&str, Vec<(String, String)>)], f: Format) -> String {
                 }
                 Format::Bat => writeln_crlf(
                     &mut out,
-                    &format!("reg add \"{key}\" /v \"{name}\" /t REG_SZ /d \"{value}\" /f"),
+                    &format!(
+                        "reg add \"{key}\" /v \"{}\" /t REG_SZ /d \"{}\" /f",
+                        bat_literal(name),
+                        bat_literal(value)
+                    ),
                 ),
             }
         }
@@ -509,5 +519,20 @@ mod tests {
             Format::Reg,
         );
         assert!(s.contains(r#""C:\\Games\\a.exe"="~ RUNASADMIN""#));
+    }
+
+    #[test]
+    fn compat_bat_keeps_percent_signs() {
+        let s = compat(
+            &[(
+                "HKEY_CURRENT_USER",
+                vec![(
+                    r"C:\Games\100%\%USERNAME%.exe".into(),
+                    "~ RUNASADMIN".into(),
+                )],
+            )],
+            Format::Bat,
+        );
+        assert!(s.contains(r#"/v "C:\Games\100%%\%%USERNAME%%.exe" /t REG_SZ"#));
     }
 }

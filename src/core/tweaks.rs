@@ -323,11 +323,28 @@ pub const TDR_LEVELS: &[(&str, DwordState)] = &[
 ];
 pub const TDR_LEVEL_WIKI: &str = "https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki/TDRLevel";
 
-pub fn tdr_level_index(current: Option<u32>) -> usize {
-    TDR_LEVELS
-        .iter()
-        .position(|(_, s)| *s == current.map_or(DwordState::Absent, DwordState::Set))
-        .unwrap_or(0)
+/// The [`TDR_LEVELS`] entry for a stored `TdrLevel`, `None` for a value that
+/// isn't one of them (so the UI can show it as is, and any choice changes it).
+pub fn tdr_level_index(current: Option<u32>) -> Option<usize> {
+    let state = current.map_or(DwordState::Absent, DwordState::Set);
+    TDR_LEVELS.iter().position(|(_, s)| *s == state)
+}
+
+/// What a dropdown shows for a stored `TdrLevel`.
+pub fn tdr_level_label(current: Option<u32>) -> String {
+    match (tdr_level_index(current), current) {
+        (Some(i), _) => TDR_LEVELS[i].0.to_string(),
+        (None, Some(v)) => format!("Custom ({v})"),
+        (None, None) => unreachable!("absent is the Windows default"),
+    }
+}
+
+/// The stored `TdrLevel` value of a [`TDR_LEVELS`] entry.
+pub fn tdr_level_value(index: usize) -> Option<u32> {
+    match TDR_LEVELS.get(index).map(|(_, s)| *s) {
+        Some(DwordState::Set(v)) => Some(v),
+        _ => None,
+    }
 }
 
 pub fn wiki_root() -> &'static str {
@@ -501,9 +518,18 @@ mod tests {
 
     #[test]
     fn tdr_levels() {
-        assert_eq!(tdr_level_index(None), 0);
-        assert_eq!(tdr_level_index(Some(0)), 1);
-        assert_eq!(tdr_level_index(Some(3)), 4);
-        assert_eq!(tdr_level_index(Some(99)), 0);
+        assert_eq!(tdr_level_index(None), Some(0));
+        assert_eq!(tdr_level_index(Some(0)), Some(1));
+        assert_eq!(tdr_level_index(Some(3)), Some(4));
+        // An unlisted value isn't shown as "Windows default", which would make
+        // choosing that entry a no-op that leaves the value in place.
+        assert_eq!(tdr_level_index(Some(99)), None);
+        assert_eq!(tdr_level_label(Some(99)), "Custom (99)");
+        assert_eq!(tdr_level_label(None), "Windows default");
+        assert_eq!(tdr_level_value(0), None);
+        assert_eq!(tdr_level_value(2), Some(1));
+        for i in 0..TDR_LEVELS.len() {
+            assert_eq!(tdr_level_index(tdr_level_value(i)), Some(i));
+        }
     }
 }

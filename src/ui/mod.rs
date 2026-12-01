@@ -683,6 +683,9 @@ impl eframe::App for App {
         if self.page == Page::Amd && self.gpus.ready().is_some_and(|g| !g.has_amd()) {
             self.page = Page::Overview;
         }
+        if self.page != Page::Memory {
+            pages::memory::leave(self, &ctx);
+        }
 
         egui::Panel::left("nav")
             .exact_size(214.0)
