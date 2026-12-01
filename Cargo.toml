@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 description = "GPU, interrupt, power and memory tuning for Windows in one native tool"
+license = "MIT"
+repository = "https://github.com/Softhe/tunekit"
 publish = false
 
 [lib]
@@ -47,7 +49,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [build-dependencies]
-embed-manifest = "1.5"
+embed-resource = "3"
 
 [profile.release]
 opt-level = 3

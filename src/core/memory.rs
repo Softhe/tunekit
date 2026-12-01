@@ -1,5 +1,5 @@
-//! Memory list operations (the behavior Game Mode obtained by downloading
-//! `EmptyStandbyList.exe`), implemented natively via `NtSetSystemInformation`.
+//! Memory list operations (purging the standby, modified and working-set
+//! lists), implemented natively via `NtSetSystemInformation`.
 
 /// `SYSTEM_MEMORY_LIST_COMMAND` values for `SystemMemoryListInformation`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

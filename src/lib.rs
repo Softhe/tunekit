@@ -1,5 +1,6 @@
-//! TuneKit: GPU fixes (MPO-GPU-FIX), system tuning (Windows MultiTool) and
-//! memory tools (Game Mode) combined into one native Windows application.
+//! TuneKit: graphics fixes, interrupt and device tuning, power plans, CPU
+//! scheduling, process priorities, compatibility layers and memory tools in one
+//! native Windows application.
 
 pub mod core;
 

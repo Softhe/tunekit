@@ -1,4 +1,4 @@
-//! Declarative registry tweaks (from MPO-GPU-FIX). Each tweak describes where it
+//! Declarative registry tweaks for the graphics fixes. Each tweak describes where it
 //! lives, what value means "applied", and how to restore the default.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
