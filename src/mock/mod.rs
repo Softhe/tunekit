@@ -80,18 +80,12 @@ pub fn set_toggle(t: &Toggle, on: bool) -> io::Result<()> {
     Ok(())
 }
 
-pub fn tdr_level() -> io::Result<usize> {
-    Ok(tweaks::tdr_level_index(get("TdrLevel")))
+pub fn tdr_level() -> io::Result<Option<u32>> {
+    Ok(get("TdrLevel"))
 }
 
-pub fn set_tdr_level(i: usize) -> io::Result<()> {
-    put(
-        "TdrLevel",
-        match tweaks::TDR_LEVELS.get(i).map(|x| x.1) {
-            Some(tweaks::DwordState::Set(v)) => Some(v),
-            _ => None,
-        },
-    );
+pub fn set_tdr_level(value: Option<u32>) -> io::Result<()> {
+    put("TdrLevel", value);
     Ok(())
 }
 

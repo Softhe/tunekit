@@ -115,23 +115,21 @@ pub fn set_toggle(t: &Toggle, on: bool) -> io::Result<()> {
     }
 }
 
-pub fn tdr_level() -> io::Result<usize> {
+/// The stored `GraphicsDrivers\TdrLevel` value; `None` when it isn't set.
+pub fn tdr_level() -> io::Result<Option<u32>> {
     registry::dword(
         tweaks::Root::LocalMachine,
         tweaks::GRAPHICS_DRIVERS,
         "TdrLevel",
     )
-    .map(tweaks::tdr_level_index)
 }
 
-pub fn set_tdr_level(index: usize) -> io::Result<()> {
-    let state = tweaks::TDR_LEVELS
-        .get(index)
-        .map_or(DwordState::Absent, |(_, s)| *s);
+/// Writes `TdrLevel`, or deletes it (Windows default) for `None`.
+pub fn set_tdr_level(value: Option<u32>) -> io::Result<()> {
     registry::apply_dword(
         tweaks::Root::LocalMachine,
         tweaks::GRAPHICS_DRIVERS,
         "TdrLevel",
-        state,
+        value.map_or(DwordState::Absent, DwordState::Set),
     )
 }

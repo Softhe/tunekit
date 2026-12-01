@@ -7,7 +7,8 @@ use crate::ui::widgets;
 pub struct Data {
     /// Aligned with [`TOGGLES`]; `None` if unreadable.
     pub toggles: Vec<Option<bool>>,
-    pub tdr_level: usize,
+    /// The stored `TdrLevel` (`None`: not set), or why it couldn't be read.
+    pub tdr_level: Result<Option<u32>, String>,
     pub platform: tweaks::Platform,
 }
 
@@ -19,7 +20,7 @@ pub struct State {
 pub fn load() -> std::io::Result<Data> {
     Ok(Data {
         toggles: TOGGLES.iter().map(|t| sys::toggle_state(t).ok()).collect(),
-        tdr_level: sys::tdr_level().unwrap_or(0),
+        tdr_level: sys::tdr_level().map_err(|e| e.to_string()),
         platform: sys::platform(),
     })
 }
@@ -138,28 +139,47 @@ fn toggle_row(app: &mut App, ui: &mut egui::Ui, i: usize, t: &'static tweaks::To
 }
 
 fn tdr_level_row(app: &mut App, ui: &mut egui::Ui) {
-    let current = app.graphics.data.ready().map_or(0, |d| d.tdr_level);
+    let Some(stored) = app.graphics.data.ready().map(|d| d.tdr_level.clone()) else {
+        return;
+    };
+    let readable = stored.is_ok();
+    let stored = stored.unwrap_or(None);
+    // `None` for a value TuneKit doesn't list: every entry, including "Windows
+    // default", is then a change.
+    let current = tweaks::tdr_level_index(stored);
     let mut sel = current;
+    let mut badges = vec![("restart", MUTED)];
+    if !readable {
+        badges.push(("unreadable", DANGER));
+    } else if current.is_none() {
+        badges.push(("unrecognised value", WARN));
+    }
     widgets::row(
         ui,
         "GPU timeout detection level",
         "What Windows does when the GPU stops responding (TdrLevel). Leave on default unless you're diagnosing TDR crashes.",
-        &[("restart", MUTED)],
+        &badges,
         |ui| {
             widgets::help(ui, tweaks::TDR_LEVEL_WIKI);
-            egui::ComboBox::from_id_salt("tdr_level")
-                .width(190.0)
-                .selected_text(tweaks::TDR_LEVELS[current].0)
-                .show_ui(ui, |ui| {
-                    for (i, (label, _)) in tweaks::TDR_LEVELS.iter().enumerate() {
-                        ui.selectable_value(&mut sel, i, *label);
-                    }
-                });
+            ui.add_enabled_ui(readable, |ui| {
+                egui::ComboBox::from_id_salt("tdr_level")
+                    .width(190.0)
+                    .selected_text(tweaks::tdr_level_label(stored))
+                    .show_ui(ui, |ui| {
+                        for (i, (label, _)) in tweaks::TDR_LEVELS.iter().enumerate() {
+                            ui.selectable_value(&mut sel, Some(i), *label);
+                        }
+                    });
+            });
         },
     );
-    if sel != current && app.report("TDR level", sys::set_tdr_level(sel)) {
+    let Some(i) = sel.filter(|_| sel != current) else {
+        return;
+    };
+    let value = tweaks::tdr_level_value(i);
+    if app.report("TDR level", sys::set_tdr_level(value)) {
         if let Some(d) = app.graphics.data.ready_mut() {
-            d.tdr_level = sel;
+            d.tdr_level = Ok(value);
         }
         app.needs_reboot("TDR level");
     }

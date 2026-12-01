@@ -115,8 +115,12 @@ fn ulps_row(app: &mut App, ui: &mut egui::Ui, rdna4: bool) {
         );
         return;
     }
-    if let Ok(n) = amd::set_ulps(on).map_err(|e| app.toast(ToastKind::Error, format!("ULPS: {e}")))
-    {
+    let result = amd::set_ulps(on).map_err(|e| {
+        app.toast(ToastKind::Error, format!("ULPS: {e}"));
+        // Some profiles may have changed; show what is stored now.
+        app.amd.data.reset();
+    });
+    if let Ok(n) = result {
         app.toast(
             ToastKind::Success,
             format!(

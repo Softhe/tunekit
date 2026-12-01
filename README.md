@@ -59,6 +59,10 @@ Display (WARP).
   clamped and saved.
 - Removing a process priority or compatibility entry also removes the key it leaves empty, and
   clearing the small processor mask removes the empty `KGroups` keys.
+- A program added on the Compatibility page is saved once an option is turned on. Turning every
+  option off removes its value, instead of leaving a lone `~`.
+- A `TdrLevel` that isn't one of the listed choices is shown as "Custom (n)", and any choice,
+  "Windows default" included, replaces it.
 - Interrupt and CPU scheduling exports restore the exported state exactly. A key that didn't exist
   at export time is deleted on import (`[-key]` in `.reg`), instead of being recreated empty, and
   the `.bat` deletes a value only if it exists, so a restore prints no errors.
@@ -73,7 +77,9 @@ supports only these behaviours:
   `SystemMemoryListInformation`). It downloads and runs nothing.
 - **Reproduced (inferred binding):** the binary has key-binding UI strings (`Key {0}`, `Press`,
   `None`) and global keyboard hooks. TuneKit offers a global hotkey (`RegisterHotKey`) bound to
-  "purge standby list". Which action the original's hotkey triggers wasn't recovered.
+  "purge standby list". Which action the original's hotkey triggers wasn't recovered. A letter,
+  digit or editing key needs Ctrl or Alt; only F1–F24 can be bound alone, because a global hotkey
+  takes its key away from every other program.
 - **Not reproduced:** the cross-process memory read/write layer and foreground-window tracking. They
   exist in the binary but no user-facing feature was tied to them. Online serial/HWID licensing is
   deliberately excluded.
