@@ -60,9 +60,14 @@ There's nothing to install. TuneKit keeps its preferences (such as the hotkey) i
 `%APPDATA%\TuneKit`, and the values it needs to undo a graphics fix under `Software\TuneKit\Restore`
 in the registry until the fix is turned off.
 
-Each release lists the SHA-256 of the `.exe`. Release builds are Authenticode-signed. A newly
-signed program can still show a SmartScreen prompt until it has been downloaded enough times to
-build a reputation; check that the publisher shown in the prompt is the one listed on the release.
+Releases are built by GitHub Actions from a signed tag. Each release lists the SHA-256 of the
+`.exe` and says whether it is code-signed. Until it is, or until a newly signed release has built
+up a reputation, Windows SmartScreen may show "Windows protected your PC" (choose **More info →
+Run anyway**). To check that a download really came from this repository's release workflow:
+
+```
+gh attestation verify tunekit.exe --repo Softhe/tunekit
+```
 
 ## Before you change anything
 
