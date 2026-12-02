@@ -116,7 +116,7 @@ fn toggle_row(app: &mut App, ui: &mut egui::Ui, i: usize, t: &'static tweaks::To
     let enabled = state.is_some() && (unsupported.is_none() || on);
     let changed = widgets::row(ui, t.title, t.summary, &badges, |ui| {
         widgets::help(ui, t.wiki);
-        let resp = widgets::toggle(ui, &mut on, enabled);
+        let resp = widgets::toggle(ui, &mut on, enabled, t.title);
         match &unsupported {
             Some(why) if enabled => resp.on_hover_text(format!(
                 "{why}. This setting has no effect on this system; turning it off removes it."

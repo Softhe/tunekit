@@ -102,7 +102,7 @@ fn ulps_row(app: &mut App, ui: &mut egui::Ui, rdna4: bool) {
         &badges,
         |ui| {
             widgets::help(ui, WIKI_ULPS);
-            widgets::toggle(ui, &mut on, applicable).changed()
+            widgets::toggle(ui, &mut on, applicable, "Ultra Low Power State (ULPS)").changed()
         },
     );
     if !changed {

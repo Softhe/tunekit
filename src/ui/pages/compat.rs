@@ -117,7 +117,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             ui.label(g.label);
                             if g.options.len() == 1 {
                                 let mut on = layers.selected[gi].is_some();
-                                if widgets::toggle(ui, &mut on, true).changed() {
+                                if widgets::toggle(ui, &mut on, true, g.label).changed() {
                                     layers.select(gi, on.then_some(g.options[0].0));
                                     changed = true;
                                 }

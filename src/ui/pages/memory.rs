@@ -191,7 +191,15 @@ fn hotkey_section(app: &mut App, ui: &mut egui::Ui) {
                     .as_ref()
                     .map_or("No key bound yet.", |b| b.label.as_str()),
                 &[],
-                |ui| widgets::toggle(ui, &mut enabled, binding.is_some()).changed(),
+                |ui| {
+                    widgets::toggle(
+                        ui,
+                        &mut enabled,
+                        binding.is_some(),
+                        "Purge standby list on hotkey",
+                    )
+                    .changed()
+                },
             );
             if changed {
                 app.settings.hotkey_enabled = enabled;

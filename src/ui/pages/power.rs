@@ -26,7 +26,8 @@ pub fn header(app: &mut App, ui: &mut egui::Ui) {
     if widgets::command_button(
         ui,
         glyph::SAVE,
-        Some("Export .pow"),
+        "Export .pow",
+        true,
         "Save this power plan as a .pow file",
     )
     .clicked()

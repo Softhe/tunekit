@@ -75,8 +75,18 @@ pub fn accent_dim() -> Color32 {
 /// (`TextOnAccentFillColorPrimary`).
 pub fn on_accent() -> Color32 {
     let a = accent();
-    let luma = 0.2126 * f32::from(a.r()) + 0.7152 * f32::from(a.g()) + 0.0722 * f32::from(a.b());
-    if luma > 140.0 {
+    // WCAG relative luminance: linearise the sRGB channels first.
+    let lin = |c: u8| {
+        let s = f32::from(c) / 255.0;
+        if s <= 0.04045 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let l = 0.2126 * lin(a.r()) + 0.7152 * lin(a.g()) + 0.0722 * lin(a.b());
+    // Contrast against black equals contrast against white at L ~ 0.179.
+    if l > 0.179 {
         Color32::BLACK
     } else {
         Color32::WHITE

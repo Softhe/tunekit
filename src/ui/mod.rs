@@ -620,7 +620,8 @@ impl App {
                 if widgets::command_button(
                     ui,
                     glyph::REFRESH,
-                    None,
+                    "Refresh",
+                    false,
                     "Refresh: re-read the current state from the system",
                 )
                 .clicked()

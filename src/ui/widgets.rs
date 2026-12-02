@@ -4,8 +4,9 @@ use super::theme::*;
 use egui::{Color32, CornerRadius, Margin, Response, RichText, Sense, Stroke, Ui, Vec2};
 
 /// Windows 11 toggle switch with its "On"/"Off" state text on the left, as in
-/// Settings. Returns the response; `on` is updated when clicked.
-pub fn toggle(ui: &mut Ui, on: &mut bool, enabled: bool) -> Response {
+/// Settings. `name` is the switch's accessible name (usually its row title).
+/// Returns the response; `on` is updated when clicked.
+pub fn toggle(ui: &mut Ui, on: &mut bool, enabled: bool, name: &str) -> Response {
     // Fixed text width so switches line up whatever their state.
     let label_w = 34.0;
     let size = Vec2::new(label_w + 40.0, 20.0);
@@ -19,7 +20,7 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, enabled: bool) -> Response {
         *on = !*on;
         resp.mark_changed();
     }
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, enabled, *on, ""));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, enabled, *on, name));
     let rect = egui::Rect::from_min_max(egui::pos2(full.left() + label_w, full.top()), full.max);
     if ui.is_rect_visible(full) {
         ui.painter().text(
@@ -543,6 +544,12 @@ pub fn chevron(ui: &Ui, rect: egui::Rect, _visuals: &egui::style::WidgetVisuals,
 /// Windows 11 check box: an accent-filled square with a dark check mark when
 /// checked, an outlined square otherwise.
 pub fn checkbox(ui: &mut Ui, checked: &mut bool, text: &str) -> Response {
+    checkbox_named(ui, checked, text, text)
+}
+
+/// A check box whose accessible name differs from its visible text, e.g. one
+/// with no visible text at all.
+pub fn checkbox_named(ui: &mut Ui, checked: &mut bool, text: &str, name: &str) -> Response {
     let size = 20.0;
     let galley = (!text.is_empty()).then(|| {
         ui.painter()
@@ -558,7 +565,7 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, text: &str) -> Response {
         resp.mark_changed();
     }
     let enabled = ui.is_enabled();
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, *checked, text));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, *checked, name));
     if ui.is_rect_visible(rect) {
         let enabled = ui.is_enabled();
         let hovered = enabled && resp.hovered();
@@ -851,28 +858,43 @@ pub fn expander<R>(
         .map(|r| r.inner)
 }
 
-/// A subtle command-bar button (no frame until hovered): an icon glyph plus
-/// an optional label, like the toolbar buttons in Windows 11 apps.
-fn command_button_widget<'a>(ui: &Ui, icon: &'a str, label: Option<&'a str>) -> egui::Button<'a> {
+/// A subtle command-bar button (no frame until hovered), like the toolbar
+/// buttons in Windows 11 apps: an icon glyph, plus `name` as text when
+/// `show_name` is set. Without the icon font the name is always shown, so an
+/// icon-only button never ends up blank.
+fn command_button_widget<'a>(
+    ui: &Ui,
+    icon: &'a str,
+    name: &'a str,
+    show_name: bool,
+) -> egui::Button<'a> {
+    let icons = has_icons(ui.ctx());
     let mut atoms = egui::Atoms::default();
-    if has_icons(ui.ctx()) {
+    if icons {
         atoms.push_right(RichText::new(icon).font(icon_font(15.0)));
     }
-    if let Some(l) = label {
-        atoms.push_right(RichText::new(l));
+    let text = show_name || !icons;
+    if text {
+        atoms.push_right(RichText::new(name));
     }
     let b = egui::Button::new(atoms)
         .frame_when_inactive(false)
         .corner_radius(CornerRadius::same(CONTROL_RADIUS));
-    if label.is_none() {
-        b.min_size(Vec2::splat(32.0))
-    } else {
+    if text {
         b.gap(8.0)
+    } else {
+        b.min_size(Vec2::splat(32.0))
     }
 }
 
-pub fn command_button(ui: &mut Ui, icon: &str, label: Option<&str>, tooltip: &str) -> Response {
-    let b = command_button_widget(ui, icon, label);
+pub fn command_button(
+    ui: &mut Ui,
+    icon: &str,
+    name: &str,
+    show_name: bool,
+    tooltip: &str,
+) -> Response {
+    let b = command_button_widget(ui, icon, name, show_name);
     ui.add(b).on_hover_text(tooltip)
 }
 
@@ -884,7 +906,7 @@ pub fn command_menu<R>(
     tooltip: &str,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
-    let b = command_button_widget(ui, icon, Some(label));
+    let b = command_button_widget(ui, icon, label, true);
     let (resp, inner) = egui::containers::menu::MenuButton::from_button(b).ui(ui, add);
     resp.on_hover_text(tooltip);
     inner.map(|i| i.inner)

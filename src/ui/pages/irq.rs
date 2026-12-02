@@ -156,9 +156,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             let mut has = d.message_number_limit.is_some();
                             let mut v = d.message_number_limit.unwrap_or(1);
                             let max = d.max_message_limit.unwrap_or(2048).max(1);
-                            if widgets::checkbox(ui, &mut has, "")
-                                .on_hover_text("Override the message count")
-                                .changed()
+                            if widgets::checkbox_named(
+                                ui,
+                                &mut has,
+                                "",
+                                "Override the message count",
+                            )
+                            .on_hover_text("Override the message count")
+                            .changed()
                             {
                                 writes.push((i, Write::Limit(has.then_some(v.min(max)))));
                             }
