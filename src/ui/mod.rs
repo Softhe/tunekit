@@ -663,7 +663,14 @@ impl App {
         if self.toasts.is_empty() {
             return;
         }
-        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        // Toasts are static, so the only frame needed is the one that removes
+        // the next one to expire.
+        let next = self
+            .toasts
+            .iter()
+            .map(|t| t.until)
+            .fold(f64::INFINITY, f64::min);
+        ctx.request_repaint_after_secs((next - now) as f32);
         egui::Area::new(egui::Id::unique("toasts"))
             .anchor(
                 egui::Align2::RIGHT_BOTTOM,
