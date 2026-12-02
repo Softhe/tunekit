@@ -175,6 +175,7 @@ fn shader_row(app: &mut App, ui: &mut egui::Ui) {
         |ui| {
             widgets::help(ui, WIKI_SHADER);
             egui::ComboBox::from_id_salt("shader_cache")
+                .icon(widgets::chevron)
                 .width(170.0)
                 .selected_text(sel.map_or("Unknown", ShaderCache::label))
                 .show_ui(ui, |ui| {
@@ -216,7 +217,7 @@ fn dx_picker(app: &mut App, ui: &mut egui::Ui) {
                     .current
                     .map_or("Unrecognised combination", DxProfile::label),
             )
-            .strong(),
+            .family(semibold()),
         );
         widgets::help(ui, WIKI_DX);
     });
@@ -227,26 +228,26 @@ fn dx_picker(app: &mut App, ui: &mut egui::Ui) {
             let ui = &mut cols[i % 2];
             let available = status.available[i];
             let current = status.current == Some(*p);
-            let stroke = if current { ACCENT } else { BORDER };
+            let stroke = if current { accent() } else { CONTROL_STROKE };
             let resp = egui::Frame::new()
                 .fill(if current {
-                    ACCENT_DIM.gamma_multiply(0.5)
+                    accent_dim().gamma_multiply(0.5)
                 } else {
-                    BG
+                    CONTROL
                 })
                 .stroke(egui::Stroke::new(1.0, stroke))
-                .corner_radius(egui::CornerRadius::same(8))
+                .corner_radius(egui::CornerRadius::same(RADIUS))
                 .inner_margin(egui::Margin::same(12))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(p.label()).strong().color(if available {
-                            TEXT
-                        } else {
-                            FAINT
-                        }));
+                        ui.label(
+                            RichText::new(p.label())
+                                .family(semibold())
+                                .color(if available { TEXT } else { FAINT }),
+                        );
                         if current {
-                            widgets::pill(ui, "Active", ACCENT);
+                            widgets::pill(ui, "Active", accent());
                         } else if !available {
                             widgets::pill(ui, "Files missing", FAINT);
                         }

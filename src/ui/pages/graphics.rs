@@ -163,6 +163,7 @@ fn tdr_level_row(app: &mut App, ui: &mut egui::Ui) {
             widgets::help(ui, tweaks::TDR_LEVEL_WIKI);
             ui.add_enabled_ui(readable, |ui| {
                 egui::ComboBox::from_id_salt("tdr_level")
+                    .icon(widgets::chevron)
                     .width(190.0)
                     .selected_text(tweaks::tdr_level_label(stored))
                     .show_ui(ui, |ui| {

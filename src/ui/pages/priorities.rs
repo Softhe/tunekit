@@ -36,7 +36,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
          Execution Options \\ PerfOptions). Takes effect on the next launch.",
         |ui| {
             ui.horizontal(|ui| {
-                let r = ui.add(
+                let r = widgets::text_box(
+                    ui,
                     egui::TextEdit::singleline(&mut app.ifeo.new_name)
                         .hint_text("game.exe")
                         .desired_width(260.0),
@@ -61,11 +62,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let mut writes = Vec::new();
     let mut remove = None;
     widgets::card(ui, |ui| {
-        egui::Grid::new("ifeo")
+        let mut hover = widgets::TableHover::new(ui, "ifeo");
+        let grid = egui::Grid::new("ifeo")
             .num_columns(5)
-            .striped(true)
+            .with_row_color(hover.row_color())
             .spacing([16.0, 10.0])
             .show(ui, |ui| {
+                hover.row(ui);
                 for h in [
                     "Program",
                     "CPU priority",
@@ -77,7 +80,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
                 ui.end_row();
                 for (i, e) in entries.iter().enumerate() {
-                    ui.label(RichText::new(&e.image).strong());
+                    hover.row(ui);
+                    ui.label(RichText::new(&e.image).family(semibold()));
                     for (name, val, opts) in [
                         ("CpuPriorityClass", e.cpu_priority, CPU_PRIORITIES),
                         ("IoPriority", e.io_priority, IO_PRIORITIES),
@@ -94,6 +98,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     ui.end_row();
                 }
             });
+        hover.finish(ui, grid.response.rect);
     });
 
     for (i, name, v) in writes {

@@ -253,6 +253,21 @@ pub fn pick_program_dialog() -> Option<std::path::PathBuf> {
         .pick_file()
 }
 
+/// The user's Windows accent colour as the light shade Windows 11 uses for
+/// accent fills in dark mode (`AccentFillColorDefault`, palette entry 1 of
+/// `AccentPalette`). `None` when the palette is missing or malformed.
+pub fn accent_color() -> Option<[u8; 3]> {
+    use crate::core::tweaks::Root;
+    let v = super::registry::raw(
+        Root::CurrentUser,
+        r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent",
+        "AccentPalette",
+    )
+    .ok()??;
+    let b = v.bytes.get(4..7)?;
+    Some([b[0], b[1], b[2]])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

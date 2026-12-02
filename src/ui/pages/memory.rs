@@ -29,10 +29,12 @@ impl State {
     }
 }
 
-const C_USED: Color32 = Color32::from_rgb(0x5a, 0x8d, 0xee);
-const C_MODIFIED: Color32 = Color32::from_rgb(0xe0, 0x8e, 0x45);
-const C_STANDBY: Color32 = Color32::from_rgb(0x3e, 0xc9, 0xb6);
-const C_FREE: Color32 = Color32::from_rgb(0x4a, 0x52, 0x5e);
+// Bar colours from the app's hue palette; Standby uses the Memory page's own
+// purple, and Free is a neutral grey.
+const C_USED: Color32 = hue::BLUE;
+const C_MODIFIED: Color32 = hue::ORANGE;
+const C_STANDBY: Color32 = hue::PURPLE;
+const C_FREE: Color32 = Color32::from_rgb(0x4d, 0x4d, 0x4d);
 
 /// Called on every frame the Memory page isn't shown. A key capture left open
 /// there would otherwise keep the hotkey unregistered until the page is revisited.
@@ -198,7 +200,7 @@ fn hotkey_section(app: &mut App, ui: &mut egui::Ui) {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if app.memory.capturing {
-                    widgets::pill(ui, "Press a key combination…  (Esc cancels)", ACCENT);
+                    widgets::pill(ui, "Press a key combination…  (Esc cancels)", accent());
                     capture(app, ui);
                 } else if ui
                     .button(if binding.is_some() {

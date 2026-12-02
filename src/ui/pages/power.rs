@@ -23,7 +23,14 @@ pub fn header(app: &mut App, ui: &mut egui::Ui) {
         return;
     };
     let (guid, name) = (scheme.guid, scheme.name.clone());
-    if ui.button("Export .pow").clicked() {
+    if widgets::command_button(
+        ui,
+        glyph::SAVE,
+        Some("Export .pow"),
+        "Save this power plan as a .pow file",
+    )
+    .clicked()
+    {
         if let Some(path) =
             crate::sys::shell::save_file_dialog(&format!("{name}.pow"), "Power plan", "pow")
         {
@@ -69,6 +76,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .find(|s| s.0 == selected)
                 .map_or("", |s| s.1.as_str());
             egui::ComboBox::from_id_salt("scheme")
+                .icon(widgets::chevron)
                 .width(260.0)
                 .selected_text(current_name)
                 .show_ui(ui, |ui| {
@@ -92,7 +100,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 app.toast(ToastKind::Success, "Power plan activated");
             }
             ui.add_space(12.0);
-            ui.add(
+            widgets::text_box(
+                ui,
                 egui::TextEdit::singleline(&mut app.power.filter)
                     .hint_text("Search settings")
                     .desired_width(220.0),
@@ -148,27 +157,26 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 continue;
             }
             widgets::card(ui, |ui| {
-                let header = egui::CollapsingHeader::new(
-                    RichText::new(format!("{g}  ({})", items.len())).strong(),
-                )
-                .id_salt(("pg", g))
-                .default_open(gi == 0 || !filter.is_empty());
-                header.show(ui, |ui| {
+                let title = RichText::new(format!("{g}  ({})", items.len())).family(semibold());
+                widgets::expander(ui, ("pg", g), title, gi == 0 || !filter.is_empty(), |ui| {
                     // Give the name column whatever the two value editors leave, so
                     // names aren't truncated to a few letters on narrow windows.
                     let name_w =
                         (ui.available_width() - 2.0 * VALUE_EDITOR_WIDTH - 2.0 * COL_SPACING - 8.0)
                             .clamp(140.0, 420.0);
-                    egui::Grid::new(("pgrid", g))
+                    let mut hover = widgets::TableHover::new(ui, ("pgrid", g));
+                    let grid = egui::Grid::new(("pgrid", g))
                         .num_columns(3)
-                        .striped(true)
+                        .with_row_color(hover.row_color())
                         .spacing([COL_SPACING, 8.0])
                         .show(ui, |ui| {
+                            hover.row(ui);
                             ui.label(RichText::new("Setting").small().color(FAINT));
                             ui.label(RichText::new("Plugged in").small().color(FAINT));
                             ui.label(RichText::new("On battery").small().color(FAINT));
                             ui.end_row();
                             for (i, s) in items {
+                                hover.row(ui);
                                 let name = if s.name.is_empty() {
                                     s.guid.to_string()
                                 } else {
@@ -189,6 +197,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 ui.end_row();
                             }
                         });
+                    hover.finish(ui, grid.response.rect);
                 });
             });
             ui.add_space(10.0);
@@ -236,6 +245,7 @@ fn value_editor(ui: &mut egui::Ui, id: (usize, bool), kind: &Kind, current: u32)
                 .find(|o| o.0 == current)
                 .map_or_else(|| format!("Value {current}"), |o| o.1.clone());
             egui::ComboBox::from_id_salt(("pv", id))
+                .icon(widgets::chevron)
                 .width(VALUE_EDITOR_WIDTH)
                 .selected_text(text)
                 .show_ui(ui, |ui| {

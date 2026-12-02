@@ -29,8 +29,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     for d in &list {
         widgets::card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(&d.monitor_name).size(17.0).strong());
-                widgets::pill(ui, display::output_label(d.output), ACCENT);
+                ui.label(RichText::new(&d.monitor_name).size(17.0).family(semibold()));
+                widgets::pill(ui, display::output_label(d.output), accent());
                 if !d.gdi_name.is_empty() {
                     widgets::pill(ui, d.gdi_name.trim_start_matches(r"\\.\"), MUTED);
                 }
@@ -65,7 +65,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         widgets::kv(ui, "Scaling", display::scaling_label(d.scaling));
                     });
                 let ui = &mut c[1];
-                ui.label(RichText::new("Multi-plane overlay").strong());
+                ui.label(RichText::new("Multi-plane overlay").family(semibold()));
                 match &d.mpo {
                     Ok(m) => {
                         let status = if m.max_planes > 1 {
