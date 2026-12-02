@@ -52,7 +52,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         add(app, path.to_string_lossy().into_owned());
                     }
                 }
-                ui.checkbox(&mut app.compat.all_users, "For all users");
+                widgets::checkbox(ui, &mut app.compat.all_users, "For all users");
             });
             if let Some(a) = &app.other_account {
                 ui.add_space(6.0);
@@ -88,9 +88,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     for (i, e) in entries.iter().enumerate() {
         widgets::card(ui, |ui| {
             let file = e.program.rsplit('\\').next().unwrap_or(&e.program);
-            let header = egui::CollapsingHeader::new("Options").id_salt(("compat", i));
             ui.horizontal(|ui| {
-                ui.label(RichText::new(file).size(15.5).strong());
+                ui.label(RichText::new(file).size(15.5).family(semibold()));
                 if e.root == Root::LocalMachine {
                     widgets::pill(ui, "All users", MUTED);
                 } else if app.other_account.is_some() {
@@ -100,13 +99,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
                 let active = e.layers.selected.iter().flatten().count();
                 if active > 0 {
-                    widgets::pill(ui, &format!("{active} option(s)"), ACCENT);
+                    widgets::pill(ui, &format!("{active} option(s)"), accent());
                 } else if !e.layers.has_flags() {
                     widgets::pill(ui, "Not saved until an option is on", FAINT);
                 }
             });
             ui.label(RichText::new(&e.program).small().color(FAINT));
-            header.show(ui, |ui| {
+            ui.add_space(4.0);
+            widgets::expander(ui, ("compat", i), "Options", false, |ui| {
                 let mut layers = e.layers.clone();
                 let mut changed = false;
                 egui::Grid::new(("cg", i))
@@ -117,7 +117,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             ui.label(g.label);
                             if g.options.len() == 1 {
                                 let mut on = layers.selected[gi].is_some();
-                                if widgets::toggle(ui, &mut on, true).changed() {
+                                if widgets::toggle(ui, &mut on, true, g.label).changed() {
                                     layers.select(gi, on.then_some(g.options[0].0));
                                     changed = true;
                                 }
@@ -128,6 +128,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                     .map_or("Off", |o| o.1);
                                 let mut sel = cur;
                                 egui::ComboBox::from_id_salt(("cc", i, gi))
+                                    .icon(widgets::chevron)
                                     .width(200.0)
                                     .selected_text(text)
                                     .show_ui(ui, |ui| {

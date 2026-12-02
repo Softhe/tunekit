@@ -101,11 +101,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn adapter_card(ui: &mut egui::Ui, a: &Adapter, primary: bool) {
-    widgets::card(ui, |ui| {
+    widgets::hero_card(ui, vendor_color(a.vendor), |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(&a.facts.name).size(17.0).strong());
+            ui.label(RichText::new(&a.facts.name).size(17.0).family(semibold()));
             if primary {
-                widgets::pill(ui, "Primary", ACCENT);
+                widgets::pill(ui, "Primary", accent());
             }
             widgets::pill(ui, a.vendor.label(), vendor_color(a.vendor));
             // A virtual vendor already says "Virtual"; don't repeat it as the kind.

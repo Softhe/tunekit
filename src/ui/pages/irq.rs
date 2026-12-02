@@ -72,19 +72,23 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(12.0);
 
     ui.horizontal(|ui| {
-        ui.add(
+        widgets::text_box(
+            ui,
             egui::TextEdit::singleline(&mut app.irq.filter)
                 .hint_text("Filter by name, service or ID")
                 .desired_width(280.0),
         );
-        for (s, label) in [
-            (Scope::All, "All"),
-            (Scope::MsiCapable, "MSI capable"),
-            (Scope::Graphics, "Graphics"),
-            (Scope::Audio, "HD Audio"),
-        ] {
-            ui.selectable_value(&mut app.irq.scope, s, label);
-        }
+        ui.add_space(8.0);
+        widgets::selector_bar(
+            ui,
+            &mut app.irq.scope,
+            &[
+                (Scope::All, "All"),
+                (Scope::MsiCapable, "MSI capable"),
+                (Scope::Graphics, "Graphics"),
+                (Scope::Audio, "HD Audio"),
+            ],
+        );
     });
     ui.add_space(8.0);
 
@@ -94,12 +98,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     widgets::card(ui, |ui| {
         egui::ScrollArea::horizontal().show(ui, |ui| {
-            egui::Grid::new("irq_grid")
+            let mut hover = widgets::TableHover::new(ui, "irq");
+            let grid = egui::Grid::new("irq_grid")
                 .num_columns(6)
-                .striped(true)
+                .with_row_color(hover.row_color())
                 .spacing([14.0, 10.0])
                 .min_col_width(60.0)
                 .show(ui, |ui| {
+                    hover.row(ui);
                     for h in [
                         "Device",
                         "MSI",
@@ -118,6 +124,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         .filter(|(_, d)| matches(d, scope, &filter))
                     {
                         shown += 1;
+                        hover.row(ui);
                         ui.vertical(|ui| {
                             ui.set_max_width(235.0);
                             ui.add(egui::Label::new(RichText::new(&d.name)).truncate())
@@ -149,10 +156,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             let mut has = d.message_number_limit.is_some();
                             let mut v = d.message_number_limit.unwrap_or(1);
                             let max = d.max_message_limit.unwrap_or(2048).max(1);
-                            if ui
-                                .checkbox(&mut has, "")
-                                .on_hover_text("Override the message count")
-                                .changed()
+                            if widgets::checkbox_named(
+                                ui,
+                                &mut has,
+                                "",
+                                "Override the message count",
+                            )
+                            .on_hover_text("Override the message count")
+                            .changed()
                             {
                                 writes.push((i, Write::Limit(has.then_some(v.min(max)))));
                             }
@@ -215,6 +226,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         ui.end_row();
                     }
                 });
+            hover.finish(ui, grid.response.rect);
         });
     });
 
@@ -298,7 +310,11 @@ fn affinity_dialog(app: &mut App, ui: &mut egui::Ui, writes: &mut Vec<(usize, Wr
     let mut close = false;
     egui::Modal::new(egui::Id::unique("affinity")).show(ui.ctx(), |ui| {
         ui.set_width(460.0);
-        ui.label(RichText::new("Interrupt affinity").size(18.0).strong());
+        ui.label(
+            RichText::new("Interrupt affinity")
+                .size(18.0)
+                .family(semibold()),
+        );
         ui.label(RichText::new(&d.name).color(MUTED));
         ui.add_space(8.0);
         if d.device_policy != Some(4) {

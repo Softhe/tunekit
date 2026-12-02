@@ -5,6 +5,8 @@ mod pages;
 mod shots;
 mod theme;
 mod widgets;
+#[cfg(windows)]
+mod window;
 
 use crate::core::gpu::GpuSummary;
 use crate::sys;
@@ -139,7 +141,7 @@ impl Page {
     const NAV: &[(&'static str, &'static [Page])] = &[
         ("GPU", &[Page::Overview, Page::Graphics, Page::Amd]),
         (
-            "SYSTEM",
+            "System",
             &[
                 Page::Interrupts,
                 Page::Displays,
@@ -147,9 +149,25 @@ impl Page {
                 Page::Scheduling,
             ],
         ),
-        ("PROGRAMS", &[Page::Priorities, Page::Compatibility]),
-        ("PERFORMANCE", &[Page::Memory]),
+        ("Programs", &[Page::Priorities, Page::Compatibility]),
+        ("Performance", &[Page::Memory]),
     ];
+
+    /// Each page has its own hue, used for its icon, header tile and glows.
+    pub fn color(self) -> Color32 {
+        match self {
+            Page::Overview => hue::BLUE,
+            Page::Graphics => hue::VIOLET,
+            Page::Amd => hue::RED,
+            Page::Interrupts => hue::AMBER,
+            Page::Displays => hue::CYAN,
+            Page::Power => hue::GREEN,
+            Page::Scheduling => hue::ORANGE,
+            Page::Priorities => hue::PINK,
+            Page::Compatibility => hue::TEAL,
+            Page::Memory => hue::PURPLE,
+        }
+    }
 
     fn icon(self) -> &'static str {
         match self {
@@ -258,6 +276,8 @@ pub struct App {
     page: Page,
     /// Whether an icon font was found (Windows ships one).
     icons: bool,
+    /// The app icon, shown at the top of the navigation pane.
+    logo: Option<(u32, egui::TextureHandle)>,
     elevated: bool,
     /// Set when TuneKit runs as another account than the signed-in user, so
     /// per-user settings would change that other account.
@@ -266,6 +286,8 @@ pub struct App {
     confirm: Option<Confirm>,
     /// Human-readable list of applied changes that need a restart.
     reboot_pending: Vec<String>,
+    /// Height of the restart banner last frame, so toasts can sit above it.
+    banner_height: f32,
     events_tx: mpsc::Sender<(ToastKind, String)>,
     events_rx: mpsc::Receiver<(ToastKind, String)>,
     settings: Settings,
@@ -291,6 +313,9 @@ impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::apply(&cc.egui_ctx);
         let icons = theme::install_fonts(&cc.egui_ctx);
+        theme::set_has_icons(&cc.egui_ctx, icons);
+        #[cfg(windows)]
+        window::style_title_bar(cc);
         let settings: Settings = cc
             .storage
             .and_then(|s| eframe::get_value(s, SETTINGS_KEY))
@@ -299,11 +324,13 @@ impl App {
         let mut app = App {
             page: settings.page,
             icons,
+            logo: None,
             elevated: sys::shell::is_elevated(),
             other_account: sys::shell::other_account(),
             toasts: Vec::new(),
             confirm: None,
             reboot_pending: Vec::new(),
+            banner_height: 0.0,
             events_tx,
             events_rx,
             settings,
@@ -412,22 +439,21 @@ impl App {
     }
 
     fn sidebar_footer(&mut self, ui: &mut egui::Ui) {
-        if self.elevated {
-            widgets::pill(ui, "Administrator", OK);
-        } else {
-            widgets::pill(ui, "Not elevated — read only", WARN);
-        }
-        if let Some(a) = &self.other_account {
+        ui.horizontal_wrapped(|ui| {
             ui.add_space(4.0);
-            widgets::pill(ui, &format!("Running as {}", a.running_as), WARN)
-                .on_hover_text(a.per_user_warning());
-        }
+            if self.elevated {
+                widgets::pill(ui, "Administrator", OK);
+            } else {
+                widgets::pill(ui, "Not elevated — read only", WARN);
+            }
+            if let Some(a) = &self.other_account {
+                widgets::pill(ui, &format!("Running as {}", a.running_as), WARN)
+                    .on_hover_text(a.per_user_warning());
+            }
+        });
         ui.add_space(4.0);
-        if ui
-            .add_sized(
-                [ui.available_width(), 32.0],
-                egui::Button::new("Restart Windows…"),
-            )
+        if self
+            .nav_button(ui, "\u{E777}", "Restart Windows…", hue::RED, false)
             .clicked()
         {
             self.ask_reboot();
@@ -435,78 +461,110 @@ impl App {
     }
 
     fn sidebar_nav(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(18.0);
+        ui.add_space(14.0);
         ui.horizontal(|ui| {
-            ui.add_space(6.0);
-            let (r, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
-            let c = r.center();
-            let pts = vec![
-                c + egui::vec2(0.0, -8.0),
-                c + egui::vec2(8.0, 0.0),
-                c + egui::vec2(0.0, 8.0),
-                c + egui::vec2(-8.0, 0.0),
-            ];
-            ui.painter()
-                .add(egui::Shape::convex_polygon(pts, ACCENT, Stroke::NONE));
-            ui.label(RichText::new("TuneKit").size(19.0).strong());
+            ui.add_space(12.0);
+            let size = egui::vec2(20.0, 20.0);
+            // Pick the icon size that matches the display scale exactly.
+            let px = (size.x * ui.ctx().pixels_per_point()).round() as u32;
+            if self.logo.as_ref().is_none_or(|(p, _)| *p != px) {
+                self.logo = load_logo(ui.ctx(), px).map(|t| (px, t));
+            }
+            if let Some((_, logo)) = &self.logo {
+                ui.add(egui::Image::new((logo.id(), size)));
+            } else {
+                let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                ui.painter().rect_filled(r.shrink(2.0), 4.0, accent());
+            }
+            ui.add_space(4.0);
+            ui.label(RichText::new("TuneKit").size(14.0).family(semibold()));
         });
         ui.add_space(14.0);
         let has_amd = self.gpus.ready().is_some_and(GpuSummary::has_amd);
-        for (group, pages) in Page::NAV {
-            ui.add_space(6.0);
-            ui.label(RichText::new(*group).size(11.0).color(FAINT));
+        for (i, (group, pages)) in Page::NAV.iter().enumerate() {
+            ui.add_space(if i == 0 { 0.0 } else { 10.0 });
+            ui.horizontal(|ui| {
+                ui.add_space(12.0);
+                ui.label(
+                    RichText::new(*group)
+                        .size(12.5)
+                        .family(semibold())
+                        .color(MUTED),
+                );
+            });
+            ui.add_space(-2.0);
             for &p in *pages {
                 if p == Page::Amd && !has_amd {
                     continue;
                 }
-                self.nav_item(ui, p);
+                if self
+                    .nav_button(ui, p.icon(), p.title(), p.color(), self.page == p)
+                    .clicked()
+                {
+                    self.page = p;
+                }
             }
         }
         ui.add_space(8.0);
     }
 
-    fn nav_item(&mut self, ui: &mut egui::Ui, p: Page) {
-        let selected = self.page == p;
+    /// A Windows 11 navigation item: subtle fill on hover and selection, and a
+    /// short accent pill on the left of the selected item.
+    fn nav_button(
+        &self,
+        ui: &mut egui::Ui,
+        icon: &str,
+        title: &str,
+        color: Color32,
+        selected: bool,
+    ) -> egui::Response {
+        ui.spacing_mut().item_spacing.y = 4.0;
         let w = ui.available_width();
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 34.0), egui::Sense::click());
-        let fill = if selected {
-            ACCENT_DIM.gamma_multiply(0.7)
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 36.0), egui::Sense::click());
+        let fill = if resp.is_pointer_button_down_on() {
+            SUBTLE_PRESSED
+        } else if selected && resp.hovered() {
+            tint(color, 0.22)
+        } else if selected {
+            tint(color, 0.15)
         } else if resp.hovered() {
-            CARD_HOVER
+            SUBTLE_HOVER
         } else {
             Color32::TRANSPARENT
         };
-        ui.painter().rect_filled(rect, 8.0, fill);
-        if selected {
-            let bar = egui::Rect::from_min_size(
-                rect.left_top() + egui::vec2(0.0, 8.0),
-                egui::vec2(3.0, 18.0),
+        let p = ui.painter();
+        p.rect_filled(rect, f32::from(CONTROL_RADIUS), fill);
+        let t = ui
+            .ctx()
+            .animate_bool_with_time(resp.id.with("sel"), selected, 0.12);
+        if t > 0.0 {
+            let h = 16.0 * t;
+            let bar = egui::Rect::from_center_size(
+                egui::pos2(rect.left() + 1.5, rect.center().y),
+                egui::vec2(3.0, h),
             );
-            ui.painter().rect_filled(bar, 2.0, ACCENT);
+            p.rect_filled(bar, 1.5, color);
         }
-        let color = if selected { TEXT } else { MUTED };
         let text_x = if self.icons {
-            ui.painter().text(
-                rect.left_center() + egui::vec2(14.0, 0.0),
+            p.text(
+                rect.left_center() + egui::vec2(16.0, 0.0),
                 egui::Align2::LEFT_CENTER,
-                p.icon(),
-                egui::FontId::new(15.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
-                if selected { ACCENT } else { color },
+                icon,
+                egui::FontId::new(16.0, egui::FontFamily::Name(theme::ICON_FAMILY.into())),
+                color,
             );
-            40.0
+            48.0
         } else {
             16.0
         };
-        ui.painter().text(
+        p.text(
             rect.left_center() + egui::vec2(text_x, 0.0),
             egui::Align2::LEFT_CENTER,
-            p.title(),
-            egui::FontId::proportional(14.5),
-            color,
+            title,
+            egui::FontId::proportional(14.0),
+            TEXT,
         );
-        if resp.clicked() {
-            self.page = p;
-        }
+        resp
     }
 
     fn reboot_banner(&mut self, ui: &mut egui::Ui) {
@@ -515,17 +573,19 @@ impl App {
         }
         egui::Frame::new()
             .fill(WARN_BG)
-            .stroke(Stroke::new(1.0, WARN.gamma_multiply(0.4)))
-            .corner_radius(CornerRadius::same(10))
-            .inner_margin(Margin::symmetric(16, 10))
+            .stroke(Stroke::new(1.0, Color32::from_black_alpha(40)))
+            .corner_radius(CornerRadius::same(CONTROL_RADIUS))
+            .inner_margin(Margin::symmetric(14, 8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let pending = self.reboot_pending.join(" · ");
                 let (_, (later, now)) = egui::Sides::new().shrink_left().truncate().show(
                     ui,
                     |ui| {
-                        ui.label(RichText::new("Restart required").color(WARN).strong());
-                        ui.label(RichText::new(pending).color(MUTED));
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        widgets::status_icon(ui, WARN, widgets::StatusGlyph::Warning);
+                        ui.label(RichText::new("Restart required").family(semibold()));
+                        ui.label(RichText::new(pending).color(TEXT));
                     },
                     |ui| {
                         let later = ui.button("Later").clicked();
@@ -544,19 +604,27 @@ impl App {
 
     fn header(&mut self, ui: &mut egui::Ui) {
         let page = self.page;
-        egui::Sides::new().height(52.0).shrink_left().show(
+        let icons = self.icons;
+        egui::Sides::new().height(64.0).shrink_left().show(
             ui,
             |ui| {
+                ui.spacing_mut().item_spacing.x = 16.0;
+                widgets::icon_tile(ui, page.icon(), page.color(), 52.0, icons);
                 ui.vertical(|ui| {
-                    ui.label(RichText::new(page.title()).heading().strong());
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.label(RichText::new(page.title()).heading());
                     ui.label(RichText::new(page.subtitle()).color(MUTED));
                 });
             },
             |ui| {
-                if ui
-                    .button("Refresh")
-                    .on_hover_text("Re-read the current state from the system")
-                    .clicked()
+                if widgets::command_button(
+                    ui,
+                    glyph::REFRESH,
+                    "Refresh",
+                    false,
+                    "Refresh: re-read the current state from the system",
+                )
+                .clicked()
                 {
                     self.refresh_page(ui.ctx());
                 }
@@ -597,65 +665,101 @@ impl App {
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
         egui::Area::new(egui::Id::unique("toasts"))
-            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-18.0, -18.0))
+            .anchor(
+                egui::Align2::RIGHT_BOTTOM,
+                egui::vec2(-20.0, -20.0 - self.banner_height),
+            )
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 ui.set_max_width(380.0);
                 for t in &self.toasts {
-                    let color = match t.kind {
-                        ToastKind::Info => ACCENT,
-                        ToastKind::Success => OK,
-                        ToastKind::Error => DANGER,
+                    use widgets::StatusGlyph as G;
+                    let (color, glyph) = match t.kind {
+                        ToastKind::Info => (accent(), G::Info),
+                        ToastKind::Success => (OK, G::Success),
+                        ToastKind::Error => (DANGER, G::Error),
                     };
                     egui::Frame::new()
-                        .fill(CARD_HOVER)
-                        .stroke(Stroke::new(1.0, color.gamma_multiply(0.6)))
-                        .corner_radius(CornerRadius::same(10))
-                        .inner_margin(Margin::symmetric(14, 10))
+                        .fill(FLYOUT)
+                        .stroke(Stroke::new(1.0, SURFACE_STROKE))
+                        .corner_radius(CornerRadius::same(RADIUS))
+                        .inner_margin(Margin::symmetric(16, 12))
                         .shadow(egui::Shadow {
-                            offset: [0, 4],
-                            blur: 16,
+                            offset: [0, 8],
+                            blur: 24,
                             spread: 0,
-                            color: Color32::from_black_alpha(90),
+                            color: Color32::from_black_alpha(110),
                         })
                         .show(ui, |ui| {
                             ui.horizontal_top(|ui| {
-                                let (r, _) = ui.allocate_exact_size(
-                                    egui::vec2(8.0, 18.0),
-                                    egui::Sense::hover(),
-                                );
-                                ui.painter().circle_filled(r.center(), 4.0, color);
+                                ui.spacing_mut().item_spacing.x = 12.0;
+                                widgets::status_icon(ui, color, glyph);
                                 ui.add(egui::Label::new(&t.text).wrap());
                             });
                         });
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                 }
             });
     }
 
+    /// A Windows 11 ContentDialog: title and body on the dialog surface, and
+    /// equal-width buttons in a darker footer.
     fn confirm_dialog(&mut self, ctx: &egui::Context) {
         let Some(c) = &self.confirm else { return };
         let mut decision = None;
-        egui::Modal::new(egui::Id::unique("confirm")).show(ctx, |ui| {
-            ui.set_width(420.0);
-            ui.label(RichText::new(&c.title).size(18.0).strong());
-            ui.add_space(6.0);
-            ui.add(egui::Label::new(RichText::new(&c.body).color(MUTED)).wrap());
-            ui.add_space(14.0);
-            widgets::right_aligned(ui, |ui| {
-                let confirm = if c.danger {
-                    widgets::danger_button(ui, &c.confirm)
-                } else {
-                    widgets::primary_button(ui, &c.confirm)
-                };
-                if confirm.clicked() {
-                    decision = Some(true);
-                }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    decision = Some(false);
-                }
+        let frame = egui::Frame::new()
+            .fill(FLYOUT)
+            .stroke(Stroke::new(1.0, SURFACE_STROKE))
+            .corner_radius(CornerRadius::same(RADIUS))
+            .shadow(egui::Shadow {
+                offset: [0, 16],
+                blur: 48,
+                spread: 0,
+                color: Color32::from_black_alpha(140),
             });
-        });
+        egui::Modal::new(egui::Id::unique("confirm"))
+            .frame(frame)
+            .backdrop_color(Color32::from_black_alpha(77))
+            .show(ctx, |ui| {
+                let width = 440.0;
+                ui.spacing_mut().item_spacing.y = 0.0;
+                egui::Frame::new()
+                    .inner_margin(Margin::same(24))
+                    .show(ui, |ui| {
+                        ui.set_width(width - 48.0);
+                        ui.label(RichText::new(&c.title).size(20.0).family(semibold()));
+                        ui.add_space(12.0);
+                        ui.add(egui::Label::new(RichText::new(&c.body).color(TEXT)).wrap());
+                    });
+                let r = CornerRadius {
+                    nw: 0,
+                    ne: 0,
+                    sw: RADIUS,
+                    se: RADIUS,
+                };
+                egui::Frame::new()
+                    .fill(BG)
+                    .corner_radius(r)
+                    .inner_margin(Margin::same(24))
+                    .show(ui, |ui| {
+                        ui.set_width(width - 48.0);
+                        ui.columns(2, |cols| {
+                            let size = [cols[0].available_width(), 32.0];
+                            let confirm =
+                                widgets::wide_button(&mut cols[0], &c.confirm, c.danger, size[0]);
+                            if confirm.clicked() {
+                                decision = Some(true);
+                            }
+                            if cols[1]
+                                .add_sized(size, egui::Button::new("Cancel"))
+                                .clicked()
+                                || cols[1].input(|i| i.key_pressed(egui::Key::Escape))
+                            {
+                                decision = Some(false);
+                            }
+                        });
+                    });
+            });
         match decision {
             Some(true) => {
                 let c = self.confirm.take().expect("dialog open");
@@ -693,34 +797,50 @@ impl eframe::App for App {
             pages::memory::leave(self, &ctx);
         }
 
+        // Cross-fade the page colour so the backdrop wash shifts smoothly.
+        let target = self.page.color();
+        let ch = |i: &str, v: u8| {
+            ctx.animate_value_with_time(egui::Id::unique(("page-hue", i)), f32::from(v), 0.35)
+                .round() as u8
+        };
+        let page_color = Color32::from_rgb(
+            ch("r", target.r()),
+            ch("g", target.g()),
+            ch("b", target.b()),
+        );
+        theme::set_page_color(&ctx, page_color);
+        theme::paint_backdrop(&ctx, page_color);
+
         egui::Panel::left("nav")
-            .exact_size(214.0)
+            .exact_size(248.0)
             .resizable(false)
+            .show_separator_line(false)
             .frame(
                 egui::Frame::new()
-                    .fill(SIDEBAR)
-                    .inner_margin(Margin::symmetric(12, 0))
-                    .stroke(Stroke::new(1.0, BORDER)),
+                    .fill(Color32::TRANSPARENT)
+                    .inner_margin(Margin::symmetric(6, 0)),
             )
             .show(ui, |ui| self.sidebar(ui));
 
         // Pinned below the page rather than above it, so that appearing after the
         // first change doesn't push the page down under the cursor.
+        self.banner_height = 0.0;
         if !self.reboot_pending.is_empty() {
-            egui::Panel::bottom("reboot_banner")
+            let banner = egui::Panel::bottom("reboot_banner")
                 .resizable(false)
                 .show_separator_line(false)
-                .frame(egui::Frame::new().fill(BG).inner_margin(Margin {
+                .frame(egui::Frame::new().inner_margin(Margin {
                     left: 28,
                     right: 28,
                     top: 10,
                     bottom: 14,
                 }))
                 .show(ui, |ui| self.reboot_banner(ui));
+            self.banner_height = banner.response.rect.height();
         }
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(BG).inner_margin(Margin {
+            .frame(egui::Frame::new().inner_margin(Margin {
                 left: 28,
                 right: 28,
                 top: 22,
@@ -755,4 +875,33 @@ impl eframe::App for App {
     fn on_exit(&mut self) {
         crate::trace::mark("on_exit");
     }
+}
+
+/// Decodes the size of the bundled app icon that best fits `px` pixels: the
+/// smallest `.ico` entry at least that large, so the sidebar logo is drawn
+/// from a hand-tuned size instead of a blurred downscale of the 256 px image.
+fn load_logo(ctx: &egui::Context, px: u32) -> Option<egui::TextureHandle> {
+    let ico: &[u8] = include_bytes!("../../assets/tunekit.ico");
+    let count = usize::from(u16::from_le_bytes(ico.get(4..6)?.try_into().ok()?));
+    let mut best: Option<(u32, &[u8])> = None;
+    for i in 0..count {
+        let e = ico.get(6 + 16 * i..6 + 16 * (i + 1))?;
+        let dim = if e[0] == 0 { 256 } else { u32::from(e[0]) };
+        let len = u32::from_le_bytes(e[8..12].try_into().ok()?) as usize;
+        let off = u32::from_le_bytes(e[12..16].try_into().ok()?) as usize;
+        let data = ico.get(off..off + len)?;
+        let better = match best {
+            None => true,
+            Some((b, _)) => (dim >= px && (b < px || dim < b)) || (b < px && dim > b),
+        };
+        if better {
+            best = Some((dim, data));
+        }
+    }
+    let icon = eframe::icon_data::from_png_bytes(best?.1).ok()?;
+    let image = egui::ColorImage::from_rgba_unmultiplied(
+        [icon.width as usize, icon.height as usize],
+        &icon.rgba,
+    );
+    Some(ctx.load_texture("tunekit-logo", image, egui::TextureOptions::LINEAR))
 }

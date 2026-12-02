@@ -39,20 +39,26 @@ pub fn header_actions(app: &mut App, ui: &mut egui::Ui) {
         _ => None,
     };
     if let Some((name, make)) = export {
-        ui.menu_button("Export", |ui| {
-            for f in [Format::Reg, Format::Bat] {
-                let label = match f {
-                    Format::Reg => "Registry file (.reg)",
-                    Format::Bat => "Batch script (.bat)",
-                };
-                if ui.button(label).clicked() {
-                    ui.close();
-                    if let Some(text) = make(app, f) {
-                        save_export(app, name, f, &text);
+        widgets::command_menu(
+            ui,
+            crate::ui::theme::glyph::SAVE,
+            "Export",
+            "Save the current settings as a .reg file or .bat script",
+            |ui| {
+                for f in [Format::Reg, Format::Bat] {
+                    let label = match f {
+                        Format::Reg => "Registry file (.reg)",
+                        Format::Bat => "Batch script (.bat)",
+                    };
+                    if ui.button(label).clicked() {
+                        ui.close();
+                        if let Some(text) = make(app, f) {
+                            save_export(app, name, f, &text);
+                        }
                     }
                 }
-            }
-        });
+            },
+        );
     }
     if app.page == Page::Power {
         power::header(app, ui);

@@ -104,6 +104,10 @@ pub mod shell {
             signed_in: r"DEMO-PC\Player".into(),
         })
     }
+    /// Demo mode uses the Windows 11 default accent.
+    pub fn accent_color() -> Option<[u8; 3]> {
+        None
+    }
     pub fn open_url(url: &str) {
         eprintln!("[demo] open {url}");
     }
