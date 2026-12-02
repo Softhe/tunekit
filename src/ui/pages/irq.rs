@@ -92,9 +92,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     });
     ui.add_space(8.0);
 
-    let (scope, filter) = (app.irq.scope, app.irq.filter.clone());
+    let (scope, filter) = (app.irq.scope, app.irq.filter.as_str());
     let mut writes: Vec<(usize, Write)> = Vec::new();
-    let devices = app.irq.data.ready().cloned().unwrap_or_default();
+    // Borrowed, not cloned: this runs every frame. Edits are collected in
+    // `writes` and applied once the table is drawn.
+    let devices = app.irq.data.ready().map_or(&[][..], Vec::as_slice);
 
     widgets::card(ui, |ui| {
         egui::ScrollArea::horizontal().show(ui, |ui| {
@@ -121,7 +123,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     for (i, d) in devices
                         .iter()
                         .enumerate()
-                        .filter(|(_, d)| matches(d, scope, &filter))
+                        .filter(|(_, d)| matches(d, scope, filter))
                     {
                         shown += 1;
                         hover.row(ui);
