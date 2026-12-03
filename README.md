@@ -37,7 +37,9 @@ The [wiki](https://github.com/Softhe/tunekit/wiki) explains every page and setti
 the app open the matching section.
 
 Interrupts, CPU scheduling, process priorities and compatibility can each be exported as a
-`.reg` file or a `.bat` script that restores the exact state at export time.
+`.reg` file or a `.bat` script that writes the exported settings back. Running a process priorities
+or compatibility export doesn't remove programs added after the export. The wiki page for each
+section says what its export undoes.
 
 ## Safe by design
 
