@@ -40,9 +40,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
         if ui.button("Troubleshooting guide").clicked() {
-            sys::shell::open_url(
-                "https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki/Still-getting-issues%3F",
-            );
+            sys::shell::open_url("https://github.com/Softhe/tunekit/wiki/Troubleshooting");
         }
     });
     ui.add_space(16.0);

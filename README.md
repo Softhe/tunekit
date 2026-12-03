@@ -22,7 +22,7 @@ almost everything it changes is system-wide.
 
 | Page | What you can do |
 |---|---|
-| **Overview** | See every display adapter (vendor, integrated or discrete, driver version), which fixes are applied, and a link to the right driver download. |
+| **Overview** | See every display adapter (vendor, integrated or discrete, driver version), which fixes are applied, and a link to the right driver download (NVCleanstall for NVIDIA). |
 | **Graphics fixes** | Turn off multiplane overlays (MPO) and hardware overlays, remove the overlay minimum FPS, turn off hardware-accelerated GPU scheduling, raise the TDR delay or change TDR level, force fullscreen direct flip, and turn off optimizations for windowed games. |
 | **AMD driver** | Turn ULPS on or off, change the shader cache mode, switch the DX9/DX11 driver path on Navi cards (restarting only the affected adapter), and repair a broken legacy Radeon Settings install. |
 | **Interrupts** | Per PCI device: MSI on or off, message limit, interrupt priority, policy and CPU affinity. Filter to HD Audio devices. |
@@ -105,9 +105,9 @@ and `cargo test` before opening a pull request; CI checks all three on Windows a
 
 ## Acknowledgements
 
-The descriptions of several graphics and AMD fixes link to the
-[MPO-GPU-FIX wiki](https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki), which documents them in
-more depth.
+Each fix has a `?` button that opens its page on the
+[TuneKit wiki](https://github.com/Softhe/tunekit/wiki). Several of those pages build on the
+[MPO-GPU-FIX wiki](https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki) by RedDot-3ND7355.
 
 ## License
 

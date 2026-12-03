@@ -26,11 +26,12 @@ impl Vendor {
         }
     }
 
-    /// Vendor support page for driver downloads.
+    /// Where to get the latest driver. For NVIDIA this is NVCleanstall, which
+    /// installs the driver without the extra components.
     pub fn driver_url(self) -> Option<&'static str> {
         match self {
             Vendor::Amd => Some("https://www.amd.com/en/support"),
-            Vendor::Nvidia => Some("https://www.nvidia.com/Download/index.aspx"),
+            Vendor::Nvidia => Some("https://www.techpowerup.com/nvcleanstall/"),
             Vendor::Intel => {
                 Some("https://www.intel.com/content/www/us/en/download-center/home.html")
             }
