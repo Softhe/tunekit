@@ -13,7 +13,15 @@ pub const KERNEL_PATH: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager
 const REG_HEADER: &str = "Windows Registry Editor Version 5.00\r\n\r\n";
 /// Batch files are written as UTF-8; switch the console to that code page so
 /// non-ASCII paths and names (e.g. `C:\Users\José\...`) reach `reg` intact.
-const BAT_HEADER: &str = "@echo off\r\nchcp 65001 >nul\r\nsetlocal\r\n\r\n";
+/// The caller's code page is saved first and put back by [`BAT_FOOTER`], since
+/// `endlocal` doesn't restore it and a script run from an open Command Prompt
+/// would otherwise leave that window on UTF-8. `chcp` prints e.g.
+/// "Active code page: 850" (or "Aktive Codepage: 850." in German), so the
+/// number is the text between the colon and an optional trailing period.
+const BAT_HEADER: &str = "@echo off\r\nsetlocal\r\n\
+for /f \"tokens=2 delims=:.\" %%c in ('chcp') do set /a \"TUNEKIT_CP=%%c\" >nul 2>&1\r\n\
+chcp 65001 >nul\r\n\r\n";
+const BAT_FOOTER: &str = "if defined TUNEKIT_CP chcp %TUNEKIT_CP% >nul 2>&1\r\nendlocal\r\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -234,7 +242,7 @@ pub fn irq(devices: &[IrqExport], f: Format) -> String {
                 }
                 out.push_str("\r\n");
             }
-            out.push_str("endlocal\r\n");
+            out.push_str(BAT_FOOTER);
         }
     }
     out
@@ -285,7 +293,7 @@ pub fn ifeo(entries: &[IfeoExport], f: Format) -> String {
     }
     note_skipped(&mut out, f, skipped);
     if f == Format::Bat {
-        out.push_str("endlocal\r\n");
+        out.push_str(BAT_FOOTER);
     }
     out
 }
@@ -331,7 +339,7 @@ pub fn scheduling(
                     small_processor_mask,
                 ),
             }
-            out.push_str("endlocal\r\n");
+            out.push_str(BAT_FOOTER);
         }
     }
     out
@@ -415,7 +423,7 @@ pub fn compat(hives: &[(&str, Vec<(String, String)>)], f: Format) -> String {
     }
     note_skipped(&mut out, f, skipped);
     if f == Format::Bat {
-        out.push_str("endlocal\r\n");
+        out.push_str(BAT_FOOTER);
     }
     out
 }
@@ -497,6 +505,7 @@ mod tests {
         assert!(!s.contains("[HKEY_LOCAL_MACHINE"));
         let b = irq(&[d], Format::Bat);
         assert!(b.starts_with(BAT_HEADER));
+        assert!(b.ends_with(BAT_FOOTER));
         assert!(b.contains(&format!(
             r#"reg query "HKLM\{aff}" >nul 2>&1 && reg delete "HKLM\{aff}" /f"#
         )));
