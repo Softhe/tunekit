@@ -1,4 +1,4 @@
-use super::{App, Loaded, with_data};
+use super::{App, Loaded, ToastKind, with_data};
 use crate::core::export::{self, Format};
 use crate::sys::irq::{self, DEVICE_POLICIES, DEVICE_PRIORITIES, PciDevice};
 use crate::sys::policy::processor_count;
@@ -144,20 +144,32 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         });
 
                         let mut msi = d.msi_supported;
-                        if widgets::opt_combo(
-                            ui,
-                            ("msi", i),
-                            &mut msi,
-                            &[(1, "On"), (0, "Off")],
-                            80.0,
-                        ) {
+                        // "On" is offered only when the device can do MSI; an
+                        // existing "On" stays visible so it can be turned off.
+                        let msi_options: &[(u32, &str)] = if d.msi_possible() {
+                            &[(1, "On"), (0, "Off")]
+                        } else if msi == Some(1) {
+                            &[(1, "On (unsupported)"), (0, "Off")]
+                        } else {
+                            &[(0, "Off")]
+                        };
+                        let combo = ui.scope(|ui| {
+                            widgets::opt_combo(ui, ("msi", i), &mut msi, msi_options, 80.0)
+                        });
+                        if !d.msi_possible() {
+                            combo.response.on_hover_text(
+                                "This device reports line-based interrupts only, so MSI \
+                                 can't be turned on.",
+                            );
+                        }
+                        if combo.inner {
                             writes.push((i, Write::Msi(msi)));
                         }
 
                         ui.horizontal(|ui| {
                             let mut has = d.message_number_limit.is_some();
                             let mut v = d.message_number_limit.unwrap_or(1);
-                            let max = d.max_message_limit.unwrap_or(2048).max(1);
+                            let max = d.message_limit_max();
                             if widgets::checkbox_named(
                                 ui,
                                 &mut has,
@@ -169,31 +181,53 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             {
                                 writes.push((i, Write::Limit(has.then_some(v.min(max)))));
                             }
-                            // Never clamp the stored value while drawing: DragValue would
-                            // report that as a change and the limit would be rewritten
-                            // just by opening this page.
-                            let r = ui.add_enabled(
-                                has,
-                                egui::DragValue::new(&mut v)
-                                    .range(1..=max)
-                                    .clamp_existing_to_range(false),
-                            );
-                            if has && r.changed() && d.message_number_limit != Some(v) {
-                                writes.push((i, Write::Limit(Some(v.clamp(1, max)))));
-                            }
-                            if let Some(m) = d.max_message_limit {
-                                let over = d.message_number_limit.is_some_and(|v| v > m);
-                                let label = ui.label(
-                                    RichText::new(format!("/ {m}")).small().color(if over {
-                                        WARN
-                                    } else {
-                                        FAINT
-                                    }),
+                            if d.msi_only() {
+                                // MSI (without MSI-X) takes 1, 2, 4, 8 or 16 messages.
+                                let before = v;
+                                ui.add_enabled_ui(has, |ui| {
+                                    egui::ComboBox::from_id_salt(("limit", i))
+                                        .icon(widgets::chevron)
+                                        .width(48.0)
+                                        .selected_text(v.to_string())
+                                        .show_ui(ui, |ui| {
+                                            for c in (0..5).map(|s| 1u32 << s) {
+                                                if c <= max {
+                                                    ui.selectable_value(&mut v, c, c.to_string());
+                                                }
+                                            }
+                                        });
+                                });
+                                if has && v != before {
+                                    writes.push((i, Write::Limit(Some(v))));
+                                }
+                            } else {
+                                // Never clamp the stored value while drawing: DragValue
+                                // would report that as a change and the limit would be
+                                // rewritten just by opening this page.
+                                let r = ui.add_enabled(
+                                    has,
+                                    egui::DragValue::new(&mut v)
+                                        .range(1..=max)
+                                        .clamp_existing_to_range(false),
                                 );
-                                if over {
+                                if has && r.changed() && d.message_number_limit != Some(v) {
+                                    writes.push((i, Write::Limit(Some(v.clamp(1, max)))));
+                                }
+                            }
+                            if d.max_message_limit.is_some() || d.msi_only() {
+                                let invalid = d
+                                    .message_number_limit
+                                    .is_some_and(|v| !d.message_limit_valid(v));
+                                let label =
+                                    ui.label(
+                                        RichText::new(format!("/ {max}"))
+                                            .small()
+                                            .color(if invalid { WARN } else { FAINT }),
+                                    );
+                                if invalid {
                                     label.on_hover_text(
-                                        "The stored limit is above the maximum this device \
-                                         reports. TuneKit leaves it unchanged unless you edit it.",
+                                        "The stored limit isn't valid for this device. \
+                                         TuneKit leaves it unchanged unless you edit it.",
                                     );
                                 }
                             }
@@ -251,6 +285,16 @@ fn apply(app: &mut App, i: usize, w: Write) {
     let Some(d) = app.irq.data.ready().and_then(|v| v.get(i)).cloned() else {
         return;
     };
+    // The page only offers valid values; this guards every write regardless.
+    let check = match &w {
+        Write::Msi(v) => d.check_msi_write(*v),
+        Write::Limit(v) => d.check_limit_write(*v),
+        _ => Ok(()),
+    };
+    if let Err(e) = check {
+        app.toast(ToastKind::Error, format!("{}: {e}", d.name));
+        return;
+    }
     let r = match &w {
         Write::Msi(v) => irq::set_optional_dword(&d.msi_path(), "MSISupported", *v),
         Write::Limit(v) => irq::set_optional_dword(&d.msi_path(), "MessageNumberLimit", *v),

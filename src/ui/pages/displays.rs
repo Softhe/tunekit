@@ -68,12 +68,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.label(RichText::new("Multi-plane overlay").family(semibold()));
                 match &d.mpo {
                     Ok(m) => {
+                        // What the driver offers, not whether an overlay is in use now.
                         let status = if m.max_planes > 1 {
-                            ("MPO active on this output", WARN)
+                            ("MPO available on this output", WARN)
                         } else {
                             ("No overlay planes (MPO off or unsupported)", OK)
                         };
-                        ui.horizontal(|ui| widgets::pill(ui, status.0, status.1));
+                        ui.horizontal(|ui| {
+                            widgets::pill(ui, status.0, status.1).on_hover_text(
+                                "How many overlay planes the driver offers on this output. \
+                                 Windows uses them when a window can benefit, so this doesn't \
+                                 show whether an overlay is in use right now.",
+                            )
+                        });
                         egui::Grid::new(("mpo", &d.monitor_path))
                             .num_columns(2)
                             .spacing([20.0, 4.0])
