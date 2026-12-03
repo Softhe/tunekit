@@ -103,13 +103,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     for (i, name, v) in writes {
         let e = entries[i].clone();
-        if app.report(&e.image, policy::set_ifeo_value(&e, name, v)) {
-            if let Some(e) = app.ifeo.data.ready_mut().and_then(|l| l.get_mut(i)) {
-                match name {
-                    "CpuPriorityClass" => e.cpu_priority = v,
-                    "IoPriority" => e.io_priority = v,
-                    _ => e.page_priority = v,
-                }
+        if app.report(&e.image, policy::set_ifeo_value(&e, name, v))
+            && let Some(e) = app.ifeo.data.ready_mut().and_then(|l| l.get_mut(i))
+        {
+            match name {
+                "CpuPriorityClass" => e.cpu_priority = v,
+                "IoPriority" => e.io_priority = v,
+                _ => e.page_priority = v,
             }
         }
     }
@@ -122,11 +122,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             confirm: "Remove".into(),
             danger: true,
             action: Box::new(move |app, _| {
-                if app.report(&e.image, policy::remove_ifeo(&e.image)) {
-                    if let Some(l) = app.ifeo.data.ready_mut() {
+                if app.report(&e.image, policy::remove_ifeo(&e.image))
+                    && let Some(l) = app.ifeo.data.ready_mut() {
                         l.retain(|x| x.image != e.image);
                     }
-                }
             }),
         });
     }

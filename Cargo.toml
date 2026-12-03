@@ -2,7 +2,7 @@
 name = "tunekit"
 version = "0.2.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.95"
 description = "GPU, interrupt, power and memory tuning for Windows in one native tool"
 license = "MIT"
 repository = "https://github.com/Softhe/tunekit"
@@ -17,7 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 regex = "1"
-eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wgpu", "persistence"] }
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wgpu", "persistence", "clipboard", "accesskit"] }
 egui = "0.37"
 serde = { version = "1", features = ["derive"] }
 

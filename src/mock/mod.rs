@@ -440,13 +440,10 @@ pub mod power {
     pub fn set_active(_g: Guid) -> io::Result<()> {
         Ok(())
     }
-    pub fn write_value(
-        _g: Guid,
-        _s: &Setting,
-        _ac: bool,
-        _v: u32,
-        _active: bool,
-    ) -> io::Result<()> {
+    pub fn reapply_if_active(_g: Guid) -> io::Result<()> {
+        Ok(())
+    }
+    pub fn write_value(_g: Guid, _s: &Setting, _ac: bool, _v: u32) -> io::Result<()> {
         Ok(())
     }
 }

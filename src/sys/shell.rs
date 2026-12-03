@@ -171,14 +171,9 @@ fn account_sid(account: &str) -> Option<Vec<u8>> {
     Some(sid)
 }
 
-fn system32(exe: &str) -> String {
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-    format!(r"{root}\System32\{exe}")
-}
-
 /// Runs a system tool hidden and returns an error with its output on failure.
 pub fn run_hidden(exe: &str, args: &[&str]) -> io::Result<Output> {
-    let out = Command::new(system32(exe))
+    let out = Command::new(super::system32_dir().join(exe))
         .args(args)
         .creation_flags(CREATE_NO_WINDOW)
         .output()?;
@@ -203,19 +198,21 @@ pub fn open_url(url: &str) {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return;
     }
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-    let _ = Command::new(format!(r"{root}\explorer.exe"))
+    let _ = Command::new(super::windows_dir().join("explorer.exe"))
         .arg(url)
         .spawn();
 }
 
+/// Restarts Windows without forcing apps closed. `shutdown` treats any timeout
+/// above 0 as `/f`, which closes apps with unsaved work without asking; with
+/// `/t 0` apps can still hold the restart up so the user can save.
 pub fn reboot() -> io::Result<()> {
     run_hidden(
         "shutdown.exe",
         &[
             "/r",
             "/t",
-            "5",
+            "0",
             "/d",
             "p:2:4",
             "/c",

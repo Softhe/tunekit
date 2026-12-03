@@ -13,9 +13,9 @@ pub const PCI_ENUM: &str = r"SYSTEM\CurrentControlSet\Enum\PCI";
 const CONFIGFLAG_DISABLED: u32 = 0x1;
 const CONFIGFLAG_REMOVED: u32 = 0x2;
 
-/// The highest key on the way to `path` (under HKLM) that doesn't exist, if any.
+/// `path` (under HKLM) if that key doesn't exist.
 pub fn missing_key(path: &str) -> Option<String> {
-    crate::core::export::highest_missing_key(path, |p| reg::key_exists(HKLM, p))
+    crate::core::export::missing_key(path, |p| reg::key_exists(HKLM, p))
 }
 
 pub fn devices() -> io::Result<Vec<PciDevice>> {

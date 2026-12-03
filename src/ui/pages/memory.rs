@@ -300,15 +300,15 @@ fn allowed_hotkey(modifiers: u32, vk: u32) -> bool {
 fn vk_code(key: egui::Key) -> Option<u32> {
     let name = key.name();
     let mut chars = name.chars();
-    if let (Some(c), None) = (chars.next(), chars.next()) {
-        if c.is_ascii_uppercase() || c.is_ascii_digit() {
-            return Some(c as u32);
-        }
+    if let (Some(c), None) = (chars.next(), chars.next())
+        && (c.is_ascii_uppercase() || c.is_ascii_digit())
+    {
+        return Some(c as u32);
     }
-    if let Some(n) = name.strip_prefix('F').and_then(|n| n.parse::<u32>().ok()) {
-        if (1..=24).contains(&n) {
-            return Some(0x6F + n);
-        }
+    if let Some(n) = name.strip_prefix('F').and_then(|n| n.parse::<u32>().ok())
+        && (1..=24).contains(&n)
+    {
+        return Some(0x6F + n);
     }
     Some(match key {
         egui::Key::Insert => 0x2D,
