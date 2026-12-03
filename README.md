@@ -33,6 +33,9 @@ almost everything it changes is system-wide.
 | **Compatibility** | Edit compatibility layers per program (DPI scaling, Windows version, fullscreen optimizations and so on), for the current user or all users. |
 | **Memory** | Live memory list sizes. Purge the standby list, low-priority standby list, modified list or all working sets, from a button or a global hotkey. |
 
+The [wiki](https://github.com/Softhe/tunekit/wiki) explains every page and setting. The `?` buttons in
+the app open the matching section.
+
 Interrupts, CPU scheduling, process priorities and compatibility can each be exported as a
 `.reg` file or a `.bat` script that restores the exact state at export time.
 
@@ -105,9 +108,8 @@ and `cargo test` before opening a pull request; CI checks all three on Windows a
 
 ## Acknowledgements
 
-Each fix has a `?` button that opens its page on the
-[TuneKit wiki](https://github.com/Softhe/tunekit/wiki). Several of those pages build on the
-[MPO-GPU-FIX wiki](https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki) by RedDot-3ND7355.
+The [MPO-GPU-FIX](https://github.com/RedDot-3ND7355/MPO-GPU-FIX) project by RedDot-3ND7355 also documents
+several of the graphics and AMD fixes.
 
 ## License
 
