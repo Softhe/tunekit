@@ -30,6 +30,16 @@ pub struct DxStatus {
     pub profiles: Vec<String>,
 }
 
+/// Outcome of a DX driver switch across AMD profiles. Each profile is switched
+/// completely or not at all, so `changed` stays accurate even when a later
+/// profile fails and `error` is set: those adapters still need a restart.
+#[derive(Debug, Default)]
+pub struct DxSwitch {
+    /// Class profile indices (`0000`, ...) that now use the new driver.
+    pub changed: Vec<String>,
+    pub error: Option<std::io::Error>,
+}
+
 // ------------------------------------------------------------------ PCI
 
 #[derive(Debug, Clone)]
@@ -70,6 +80,59 @@ impl PciDevice {
             message_number_limit: self.message_number_limit,
             affinity_missing: None,
             msi_missing: None,
+        }
+    }
+
+    /// False when Windows reports that the device supports only line-based
+    /// interrupts. Forcing MSI on such a device can stop Windows from booting.
+    /// Unknown support (nothing reported) is not treated as "no".
+    pub fn msi_possible(&self) -> bool {
+        self.interrupt_support
+            .is_none_or(|v| v & 0b110 != 0 || v & 0b001 == 0)
+    }
+
+    /// MSI without MSI-X: the message count must then be 1, 2, 4, 8 or 16.
+    pub fn msi_only(&self) -> bool {
+        self.interrupt_support
+            .is_some_and(|v| v & 0b010 != 0 && v & 0b100 == 0)
+    }
+
+    /// The highest message limit this device accepts.
+    pub fn message_limit_max(&self) -> u32 {
+        let reported = self.max_message_limit.unwrap_or(2048).max(1);
+        if self.msi_only() {
+            reported.min(16)
+        } else {
+            reported
+        }
+    }
+
+    /// Whether `v` is a message limit this device accepts.
+    pub fn message_limit_valid(&self, v: u32) -> bool {
+        (1..=self.message_limit_max()).contains(&v) && (!self.msi_only() || v.is_power_of_two())
+    }
+
+    /// Checks a write to `MSISupported`. Clearing it or turning MSI off is
+    /// always allowed, so an existing bad override can be undone.
+    pub fn check_msi_write(&self, v: Option<u32>) -> Result<(), String> {
+        if v.is_some_and(|v| v != 0) && !self.msi_possible() {
+            return Err("this device reports line-based interrupts only, not MSI".into());
+        }
+        Ok(())
+    }
+
+    /// Checks a write to `MessageNumberLimit`; clearing it is always allowed.
+    pub fn check_limit_write(&self, v: Option<u32>) -> Result<(), String> {
+        match v {
+            Some(v) if !self.message_limit_valid(v) => Err(if self.msi_only() {
+                format!(
+                    "{v} is not a valid MSI message count; use 1, 2, 4, 8 or 16 (up to {})",
+                    self.message_limit_max()
+                )
+            } else {
+                format!("{v} is outside 1-{}", self.message_limit_max())
+            }),
+            _ => Ok(()),
         }
     }
 
@@ -522,5 +585,57 @@ mod tests {
         d.interrupt_support = None;
         assert_eq!(d.interrupt_support_label(), "—");
         assert!(d.msi_path().ends_with("MessageSignaledInterruptProperties"));
+    }
+
+    fn device(support: Option<u32>, max: Option<u32>) -> PciDevice {
+        PciDevice {
+            hardware_key: String::new(),
+            path: "P".into(),
+            instance_id: String::new(),
+            name: String::new(),
+            service: String::new(),
+            device_priority: None,
+            device_policy: None,
+            assignment_set_override: None,
+            msi_supported: None,
+            message_number_limit: None,
+            interrupt_support: support,
+            max_message_limit: max,
+        }
+    }
+
+    #[test]
+    fn msi_on_needs_reported_support() {
+        let line_only = device(Some(0b001), None);
+        assert!(!line_only.msi_possible());
+        assert!(line_only.check_msi_write(Some(1)).is_err());
+        // Turning it off or clearing it stays possible.
+        assert!(line_only.check_msi_write(Some(0)).is_ok());
+        assert!(line_only.check_msi_write(None).is_ok());
+        // Unknown support is not a "no".
+        assert!(device(None, None).check_msi_write(Some(1)).is_ok());
+        assert!(device(Some(0), None).check_msi_write(Some(1)).is_ok());
+        assert!(device(Some(0b011), None).check_msi_write(Some(1)).is_ok());
+        assert!(device(Some(0b101), None).check_msi_write(Some(1)).is_ok());
+    }
+
+    #[test]
+    fn msi_only_limits_are_powers_of_two_up_to_16() {
+        let msi = device(Some(0b011), Some(32));
+        assert_eq!(msi.message_limit_max(), 16);
+        for v in [1, 2, 4, 8, 16] {
+            assert!(msi.message_limit_valid(v), "{v}");
+        }
+        for v in [0, 3, 6, 32] {
+            assert!(!msi.message_limit_valid(v), "{v}");
+        }
+        assert!(msi.check_limit_write(Some(3)).is_err());
+        assert!(msi.check_limit_write(None).is_ok());
+        assert_eq!(device(Some(0b011), Some(4)).message_limit_max(), 4);
+
+        let msix = device(Some(0b111), Some(64));
+        assert!(msix.message_limit_valid(3));
+        assert!(!msix.message_limit_valid(65));
+        assert!(device(None, None).message_limit_valid(2048));
     }
 }

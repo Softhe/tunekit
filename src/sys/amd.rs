@@ -4,7 +4,7 @@
 use super::devices::DISPLAY_CLASS_KEY;
 use super::registry as reg;
 use crate::core::dx::{self, Bitness, DxProfile};
-pub use crate::core::model::{DxStatus, ShaderCacheStatus, UlpsState};
+pub use crate::core::model::{DxStatus, DxSwitch, ShaderCacheStatus, UlpsState};
 use crate::core::shader_cache::{self, ShaderCache, Stored};
 use crate::core::tweaks::Root::LocalMachine as HKLM;
 use std::io;
@@ -152,13 +152,48 @@ pub fn shader_cache_status() -> io::Result<Option<ShaderCacheStatus>> {
     }))
 }
 
+fn write_shader_cache(path: &str, v: &Stored) -> io::Result<()> {
+    let umd = format!(r"{path}\UMD");
+    match v {
+        Stored::String(s) => reg::set_string(HKLM, &umd, "ShaderCache", s),
+        Stored::Binary(b) => reg::set_binary(HKLM, &umd, "ShaderCache", b),
+        Stored::Missing => reg::delete_value(HKLM, &umd, "ShaderCache"),
+        Stored::Other { reg_type } => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("can't write a ShaderCache value of registry type {reg_type}"),
+        )),
+    }
+}
+
+fn profile_index(path: &str) -> &str {
+    path.rsplit_once('\\').map_or(path, |(_, i)| i)
+}
+
+/// Sets the shader cache on every AMD profile, or on none: every profile is read
+/// before anything is written, and if one write fails the profiles already
+/// written get their previous value back.
 pub fn set_shader_cache(mode: ShaderCache) -> io::Result<()> {
-    for p in amd_profiles(true) {
-        let umd = format!(r"{p}\UMD");
-        match shader_cache::encode(mode, &stored(&p)?) {
-            Stored::String(s) => reg::set_string(HKLM, &umd, "ShaderCache", &s)?,
-            Stored::Binary(b) => reg::set_binary(HKLM, &umd, "ShaderCache", &b)?,
-            _ => unreachable!(),
+    let profiles = amd_profiles(true)
+        .into_iter()
+        .map(|p| stored(&p).map(|s| (p, s)))
+        .collect::<io::Result<Vec<_>>>()?;
+    for (i, (p, prior)) in profiles.iter().enumerate() {
+        if let Err(e) = write_shader_cache(p, &shader_cache::encode(mode, prior)) {
+            let undone = profiles[..i]
+                .iter()
+                .all(|(p, prior)| write_shader_cache(p, prior).is_ok());
+            return Err(io::Error::new(
+                e.kind(),
+                format!(
+                    "profile {}: {e}; {}",
+                    profile_index(p),
+                    if undone {
+                        "nothing was changed"
+                    } else {
+                        "some profiles could not be set back and may differ"
+                    }
+                ),
+            ));
         }
     }
     Ok(())
@@ -193,10 +228,33 @@ pub fn dx_status() -> Option<DxStatus> {
     })
 }
 
-/// Applies `target` to every AMD profile. Returns the class profile indices
-/// (`0000`, ...) that changed so the caller can restart those adapters.
-pub fn set_dx_profile(target: DxProfile) -> io::Result<Vec<String>> {
-    let mut changed = Vec::new();
+/// Writes both driver lists of one profile, or neither: if the 64-bit list
+/// can't be written, the 32-bit list written first gets its old value back.
+fn write_vendor_names(
+    p: &str,
+    (n64, n86): (&[String], &[String]),
+    old86: &[String],
+) -> io::Result<()> {
+    reg::set_multi_string(HKLM, p, "D3DVendorNameWow", n86)?;
+    if let Err(e) = reg::set_multi_string(HKLM, p, "D3DVendorName", n64) {
+        return Err(
+            match reg::set_multi_string(HKLM, p, "D3DVendorNameWow", old86) {
+                Ok(()) => e,
+                Err(e2) => io::Error::new(
+                    e.kind(),
+                    format!("{e}; setting the 32-bit driver back also failed ({e2})"),
+                ),
+            },
+        );
+    }
+    Ok(())
+}
+
+/// Applies `target` to every AMD profile. Reports the class profile indices
+/// (`0000`, ...) that changed so the caller can restart those adapters, even
+/// when a later profile fails.
+pub fn set_dx_profile(target: DxProfile) -> DxSwitch {
+    let mut out = DxSwitch::default();
     for p in dx_status().map(|s| s.profiles).unwrap_or_default() {
         let Some((x64, x86)) = vendor_names(&p) else {
             continue;
@@ -210,13 +268,16 @@ pub fn set_dx_profile(target: DxProfile) -> io::Result<Vec<String>> {
         if n64 == x64 && n86 == x86 {
             continue;
         }
-        reg::set_multi_string(HKLM, &p, "D3DVendorNameWow", &n86)?;
-        reg::set_multi_string(HKLM, &p, "D3DVendorName", &n64)?;
-        if let Some((_, idx)) = p.rsplit_once('\\') {
-            changed.push(idx.to_string());
+        if let Err(e) = write_vendor_names(&p, (&n64, &n86), &x86) {
+            out.error = Some(io::Error::new(
+                e.kind(),
+                format!("profile {}: {e}", profile_index(&p)),
+            ));
+            break;
         }
+        out.changed.push(profile_index(&p).to_string());
     }
-    Ok(changed)
+    out
 }
 
 /// The class profile path for a `{guid}\NNNN` driver key in CurrentControlSet.

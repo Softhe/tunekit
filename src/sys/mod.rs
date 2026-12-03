@@ -66,13 +66,18 @@ fn settings_string(t: &Toggle) -> io::Result<Option<String>> {
 }
 
 /// The tweak's current number, and whether that state can be saved and restored
-/// faithfully (it can't when the stored value isn't a number).
+/// faithfully. A value can be restored only if it is absent or a DWORD, because
+/// restoring writes a DWORD: a numeric string or QWORD would come back as a
+/// different type, and anything else can't be saved at all.
 fn read_tweak(t: &Toggle) -> io::Result<(Option<u32>, bool)> {
     match t.field {
         None => {
             let raw = registry::raw(t.root, t.path, t.value)?;
             let current = raw.as_ref().and_then(registry::value_as_u32);
-            Ok((current, raw.is_none() || current.is_some()))
+            let restorable = raw
+                .as_ref()
+                .is_none_or(|v| v.vtype == registry::RegType::REG_DWORD && current.is_some());
+            Ok((current, restorable))
         }
         Some(field) => {
             let s = settings_string(t)?;
@@ -113,12 +118,19 @@ pub fn toggle_state(t: &Toggle) -> io::Result<bool> {
 /// restores that value, or the tweak's documented default if none was saved.
 pub fn set_toggle(t: &Toggle, on: bool) -> io::Result<()> {
     if on {
-        // A value of an unexpected type can't be restored faithfully; don't save it.
         let (current, restorable) = read_tweak(t)?;
-        if restorable
-            && !t.is_on(current)
-            && registry::string(t.root, tweaks::RESTORE_PATH, t.id)?.is_none()
-        {
+        if !t.is_on(current) && registry::string(t.root, tweaks::RESTORE_PATH, t.id)?.is_none() {
+            // Never overwrite a value that turning the tweak off couldn't bring back.
+            if !restorable {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "{} holds a value TuneKit can't back up (not a plain number), so it \
+                         was left unchanged. Change or delete it in Registry Editor first.",
+                        t.field.unwrap_or(t.value)
+                    ),
+                ));
+            }
             registry::set_string(
                 t.root,
                 tweaks::RESTORE_PATH,

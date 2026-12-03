@@ -130,7 +130,7 @@ pub mod shell {
 
 pub mod amd {
     use crate::core::dx::DxProfile;
-    pub use crate::core::model::{DxStatus, ShaderCacheStatus, UlpsState};
+    pub use crate::core::model::{DxStatus, DxSwitch, ShaderCacheStatus, UlpsState};
     use crate::core::shader_cache::{Decoded, ShaderCache};
     use std::io;
 
@@ -156,8 +156,11 @@ pub mod amd {
             profiles: vec!["0000".into()],
         })
     }
-    pub fn set_dx_profile(_p: DxProfile) -> io::Result<Vec<String>> {
-        Ok(vec!["0000".into()])
+    pub fn set_dx_profile(_p: DxProfile) -> DxSwitch {
+        DxSwitch {
+            changed: vec!["0000".into()],
+            error: None,
+        }
     }
     pub fn legacy_radeon_settings_present() -> bool {
         true

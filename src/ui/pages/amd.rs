@@ -295,15 +295,16 @@ fn dx_picker(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn apply_dx(app: &mut App, ctx: &egui::Context, p: DxProfile) {
-    let changed = match amd::set_dx_profile(p) {
-        Ok(c) => c,
-        Err(e) => {
-            app.toast(ToastKind::Error, format!("DX switch failed: {e}"));
+    let amd::DxSwitch { changed, error } = amd::set_dx_profile(p);
+    app.amd.data.reset();
+    // Profiles switched before a failure are complete, so their adapters are
+    // still restarted below.
+    if let Some(e) = error {
+        app.toast(ToastKind::Error, format!("DX switch failed: {e}"));
+        if changed.is_empty() {
             return;
         }
-    };
-    app.amd.data.reset();
-    if changed.is_empty() {
+    } else if changed.is_empty() {
         app.toast(
             ToastKind::Info,
             "Nothing changed: the selected driver files are missing or already active.",
