@@ -158,11 +158,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             widgets::card(ui, |ui| {
                 let title = RichText::new(format!("{g}  ({})", items.len())).family(semibold());
                 widgets::expander(ui, ("pg", g), title, gi == 0 || !filter.is_empty(), |ui| {
-                    // Give the name column whatever the two value editors leave, so
-                    // names aren't truncated to a few letters on narrow windows.
-                    let name_w =
-                        (ui.available_width() - 2.0 * VALUE_EDITOR_WIDTH - 2.0 * COL_SPACING - 8.0)
-                            .clamp(140.0, 420.0);
+                    // The value editors narrow first, down to a minimum, so the table
+                    // fits narrow windows; the name column gets whatever they leave,
+                    // so names aren't truncated to a few letters.
+                    let fixed = 2.0 * COL_SPACING + 8.0;
+                    let editor_w = ((ui.available_width() - NAME_MIN_WIDTH - fixed) / 2.0)
+                        .clamp(EDITOR_MIN_WIDTH, EDITOR_MAX_WIDTH);
+                    let name_w = (ui.available_width() - 2.0 * editor_w - fixed)
+                        .clamp(NAME_MIN_WIDTH, 420.0);
                     let mut hover = widgets::TableHover::new(ui, ("pgrid", g));
                     let grid = egui::Grid::new(("pgrid", g))
                         .num_columns(3)
@@ -189,7 +192,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                 .on_hover_text(format!("{}\n\n{}", s.description, s.guid));
                                 for ac in [true, false] {
                                     let cur = if ac { s.ac } else { s.dc };
-                                    if let Some(v) = value_editor(ui, (i, ac), &s.kind, cur) {
+                                    if let Some(v) =
+                                        value_editor(ui, (i, ac), &s.kind, cur, editor_w)
+                                    {
                                         write = Some((i, ac, v));
                                     }
                                 }
@@ -234,10 +239,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-const VALUE_EDITOR_WIDTH: f32 = 200.0;
+const EDITOR_MAX_WIDTH: f32 = 200.0;
+const EDITOR_MIN_WIDTH: f32 = 130.0;
+const NAME_MIN_WIDTH: f32 = 140.0;
 const COL_SPACING: f32 = 16.0;
 
-fn value_editor(ui: &mut egui::Ui, id: (usize, bool), kind: &Kind, current: u32) -> Option<u32> {
+fn value_editor(
+    ui: &mut egui::Ui,
+    id: (usize, bool),
+    kind: &Kind,
+    current: u32,
+    width: f32,
+) -> Option<u32> {
     match kind {
         Kind::Options(opts) if !opts.is_empty() => {
             let mut sel = current;
@@ -247,7 +260,7 @@ fn value_editor(ui: &mut egui::Ui, id: (usize, bool), kind: &Kind, current: u32)
                 .map_or_else(|| format!("Value {current}"), |o| o.1.clone());
             egui::ComboBox::from_id_salt(("pv", id))
                 .icon(widgets::chevron)
-                .width(VALUE_EDITOR_WIDTH)
+                .width(width)
                 .selected_text(text)
                 .show_ui(ui, |ui| {
                     for (i, n, d) in opts {
