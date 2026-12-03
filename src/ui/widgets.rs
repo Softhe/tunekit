@@ -365,6 +365,26 @@ pub fn row<R>(
     out
 }
 
+/// A dialog on the flyout surface with ContentDialog padding, matching the
+/// app's confirmation dialog.
+pub fn dialog(id: &str) -> egui::Modal {
+    egui::Modal::new(egui::Id::unique(id))
+        .backdrop_color(Color32::from_black_alpha(77))
+        .frame(
+            egui::Frame::new()
+                .fill(FLYOUT)
+                .stroke(Stroke::new(1.0, SURFACE_STROKE))
+                .corner_radius(CornerRadius::same(RADIUS))
+                .inner_margin(Margin::same(24))
+                .shadow(egui::Shadow {
+                    offset: [0, 16],
+                    blur: 48,
+                    spread: 0,
+                    color: Color32::from_black_alpha(140),
+                }),
+        )
+}
+
 pub fn separator(ui: &mut Ui) {
     ui.add_space(4.0);
     let w = ui.available_width();

@@ -306,7 +306,7 @@ fn device_editor(
         return;
     };
     let mut done = false;
-    let modal = egui::Modal::new(egui::Id::unique("irq-device-editor")).show(ui.ctx(), |ui| {
+    let modal = widgets::dialog("irq-device-editor").show(ui.ctx(), |ui| {
         ui.set_width(440.0);
         ui.label(RichText::new(&d.name).size(18.0).family(semibold()));
         let svc = if d.service.is_empty() {
@@ -719,7 +719,7 @@ fn affinity_dialog(app: &mut App, ui: &mut egui::Ui, writes: &mut Vec<(usize, Wr
     let cpus = processor_count();
     let mask = &mut draft.mask;
     let (mut apply, mut cancel) = (false, false);
-    let modal = egui::Modal::new(egui::Id::unique("affinity")).show(ui.ctx(), |ui| {
+    let modal = widgets::dialog("affinity").show(ui.ctx(), |ui| {
         ui.set_width(460.0);
         ui.label(
             RichText::new("Interrupt affinity")
