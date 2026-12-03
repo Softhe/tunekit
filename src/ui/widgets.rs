@@ -80,8 +80,56 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, enabled: bool, name: &str) -> Response
             Vec2::new(knob_r * 2.0 + stretch, knob_r * 2.0),
         );
         p.rect_filled(knob, knob_r, lerp(knob_off, knob_on, t));
+        focus_ring(ui, &resp, rect, 10);
     }
     resp
+}
+
+/// The keyboard focus indicator shared by the custom-painted controls: a
+/// two-tone ring just outside `rect`, as on Windows 11. Shown only once the
+/// keyboard is being used to move between controls (Tab or arrow keys), and
+/// hidden again on the next click, so mouse users never see it.
+pub fn focus_ring(ui: &Ui, resp: &Response, rect: egui::Rect, radius: u8) {
+    let id = egui::Id::unique("tunekit-focus-visible");
+    let ctx = ui.ctx();
+    let (keyboard, pointer) = ctx.input(|i| {
+        let keyboard = i.events.iter().any(|e| {
+            matches!(
+                e,
+                egui::Event::Key {
+                    key: egui::Key::Tab
+                        | egui::Key::ArrowUp
+                        | egui::Key::ArrowDown
+                        | egui::Key::ArrowLeft
+                        | egui::Key::ArrowRight,
+                    pressed: true,
+                    ..
+                }
+            )
+        });
+        (keyboard, i.pointer.any_pressed())
+    });
+    if keyboard || pointer {
+        ctx.data_mut(|d| d.insert_temp(id, keyboard && !pointer));
+    }
+    let visible = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    if !visible || !resp.has_focus() {
+        return;
+    }
+    let p = ui.painter();
+    let r = f32::from(radius);
+    p.rect_stroke(
+        rect.expand(1.0),
+        r + 1.0,
+        Stroke::new(1.0, Color32::from_black_alpha(180)),
+        egui::StrokeKind::Outside,
+    );
+    p.rect_stroke(
+        rect.expand(2.0),
+        r + 2.0,
+        Stroke::new(2.0, TEXT),
+        egui::StrokeKind::Outside,
+    );
 }
 
 /// Linear blend that keeps alpha, for animating between translucent fills.
@@ -99,7 +147,7 @@ fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
 /// lit by a soft glow of the page's colour from its top-left corner.
 pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let color = page_color(ui.ctx());
-    tinted_card(ui, color, 0.09, 560.0, add)
+    tinted_card(ui, color, 0.05, 560.0, add)
 }
 
 /// A card with a stronger colour wash, for featured items such as GPUs.
@@ -241,8 +289,20 @@ pub fn row<R>(
     controls: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     let total = ui.available_width();
-    let right_w = 240.0_f32.min(total * 0.45);
-    let left_w = (total - right_w - 16.0).max(120.0);
+    // The controls take the width they needed last frame, so a short control
+    // doesn't leave the description wrapping beside empty space.
+    let measure_id = ui.scope_id().with(("row-controls", title));
+    let measured: Option<f32> = ui.data(|d| d.get_temp(measure_id));
+    let right_w = (measured.unwrap_or(200.0) + 4.0).clamp(60.0, total * 0.6);
+    let gap = 16.0;
+    // When the text would be squeezed too narrow, the controls go on their
+    // own line under it instead.
+    let stacked = total - right_w - gap < 220.0;
+    let left_w = if stacked {
+        total
+    } else {
+        total - right_w - gap
+    };
     let top = ui.cursor().min;
     // Slot for the hover highlight, painted under the row once its size is known.
     let hover_bg = ui.painter().add(egui::Shape::Noop);
@@ -265,19 +325,31 @@ pub fn row<R>(
     );
     let min_h = ui.spacing().interact_size.y;
     let h = left.response.rect.height();
-    if h < min_h {
-        ui.add_space(min_h - h);
-    }
-    let rect = egui::Rect::from_min_size(
-        egui::pos2(top.x + total - right_w, top.y),
-        Vec2::new(right_w, h.max(min_h)),
-    );
+    let rect = if stacked {
+        ui.add_space(4.0);
+        let (r, _) = ui.allocate_exact_size(Vec2::new(total, min_h), Sense::hover());
+        r
+    } else {
+        if h < min_h {
+            ui.add_space(min_h - h);
+        }
+        egui::Rect::from_min_size(
+            egui::pos2(top.x + total - right_w, top.y),
+            Vec2::new(right_w, h.max(min_h)),
+        )
+    };
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(rect)
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
     let out = controls(&mut child);
+    let used = child.min_rect().width();
+    if measured.is_none_or(|m| (m - used).abs() > 1.0) {
+        ui.data_mut(|d| d.insert_temp(measure_id, used));
+        // Lay the row out again with the real width before it is shown.
+        ui.ctx().request_discard("settings row controls measured");
+    }
     // Windows 11 settings rows lighten under the pointer.
     let bottom = rect.bottom().max(left.response.rect.bottom());
     let area = egui::Rect::from_min_max(
@@ -645,6 +717,7 @@ pub fn checkbox_named(ui: &mut Ui, checked: &mut bool, text: &str, name: &str) -
             let pos = egui::pos2(b.right() + 8.0, rect.center().y - g.size().y / 2.0);
             p.galley(pos, g, TEXT);
         }
+        focus_ring(ui, &resp, b, CONTROL_RADIUS);
     }
     resp
 }
@@ -712,6 +785,7 @@ pub fn selector_bar<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, items: &[(T
                 );
                 p.rect_filled(bar, 1.5, accent());
             }
+            focus_ring(ui, &resp, rect, CONTROL_RADIUS);
             if resp.clicked() && !selected {
                 *value = *v;
                 changed = true;

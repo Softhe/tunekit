@@ -13,9 +13,11 @@ pub const PCI_ENUM: &str = r"SYSTEM\CurrentControlSet\Enum\PCI";
 const CONFIGFLAG_DISABLED: u32 = 0x1;
 const CONFIGFLAG_REMOVED: u32 = 0x2;
 
-/// `path` (under HKLM) if that key doesn't exist.
+/// `path` (under HKLM) if that key doesn't exist. A key that couldn't be
+/// read (access denied, for example) counts as existing: an export must never
+/// tell a restore to delete a key whose contents TuneKit didn't see.
 pub fn missing_key(path: &str) -> Option<String> {
-    crate::core::export::missing_key(path, |p| reg::key_exists(HKLM, p))
+    crate::core::export::missing_key(path, |p| !matches!(reg::open(HKLM, p), Ok(None)))
 }
 
 pub fn devices() -> io::Result<Vec<PciDevice>> {

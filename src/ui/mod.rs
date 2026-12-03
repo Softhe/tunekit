@@ -17,6 +17,12 @@ use theme::*;
 /// Smallest window (in points) every page must fit without clipping.
 pub const MIN_WINDOW: [f32; 2] = [860.0, 560.0];
 
+/// Navigation pane width: full width normally, narrower in small windows so
+/// the page keeps room for its controls.
+fn sidebar_width(window_width: f32) -> f32 {
+    if window_width < 1040.0 { 216.0 } else { 248.0 }
+}
+
 pub fn run() -> eframe::Result {
     let mut viewport = egui::ViewportBuilder::default();
     // Title bar and taskbar icon; the .exe's own icon is a resource (build.rs).
@@ -444,6 +450,11 @@ impl App {
                 bottom: 14,
             }))
             .show(ui, |ui| self.sidebar_footer(ui));
+        egui::Panel::top("nav_brand")
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::new())
+            .show(ui, |ui| self.sidebar_brand(ui));
         let nav = egui::ScrollArea::vertical()
             .id_salt("nav_scroll")
             .auto_shrink([false, false])
@@ -482,7 +493,9 @@ impl App {
         }
     }
 
-    fn sidebar_nav(&mut self, ui: &mut egui::Ui) -> bool {
+    /// The app name and logo, pinned above the navigation so it stays in view
+    /// when the list scrolls.
+    fn sidebar_brand(&mut self, ui: &mut egui::Ui) {
         ui.add_space(14.0);
         ui.horizontal(|ui| {
             ui.add_space(12.0);
@@ -501,7 +514,11 @@ impl App {
             ui.add_space(4.0);
             ui.label(RichText::new("TuneKit").size(14.0).family(semibold()));
         });
-        ui.add_space(14.0);
+        ui.add_space(10.0);
+    }
+
+    fn sidebar_nav(&mut self, ui: &mut egui::Ui) -> bool {
+        ui.add_space(4.0);
         let has_amd = self.gpus.ready().is_some_and(GpuSummary::has_amd);
         for (i, (group, pages)) in Page::NAV.iter().enumerate() {
             ui.add_space(if i == 0 { 0.0 } else { 10.0 });
@@ -547,6 +564,9 @@ impl App {
         ui.spacing_mut().item_spacing.y = 4.0;
         let w = ui.available_width();
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 36.0), egui::Sense::click());
+        resp.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::Tab, ui.is_enabled(), selected, title)
+        });
         let fill = if resp.is_pointer_button_down_on() {
             SUBTLE_PRESSED
         } else if selected && resp.hovered() {
@@ -560,6 +580,7 @@ impl App {
         };
         let p = ui.painter();
         p.rect_filled(rect, f32::from(CONTROL_RADIUS), fill);
+        widgets::focus_ring(ui, &resp, rect, CONTROL_RADIUS);
         let t = ui
             .ctx()
             .animate_bool_with_time(resp.id.with("sel"), selected, 0.12);
@@ -845,7 +866,7 @@ impl eframe::App for App {
         theme::paint_backdrop(&ctx, page_color);
 
         egui::Panel::left("nav")
-            .exact_size(248.0)
+            .exact_size(sidebar_width(ctx.content_rect().width()))
             .resizable(false)
             .show_separator_line(false)
             .frame(

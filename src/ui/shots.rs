@@ -64,7 +64,24 @@ pub fn step(app: &mut App, ctx: &egui::Context) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         return;
     }
-    app.page = PAGES[shots.index];
+    let page = PAGES[shots.index];
+    // A page the app doesn't offer on this machine (AMD without an AMD GPU)
+    // would capture whichever page the app falls back to; skip it and say so.
+    if page == Page::Amd && shots.since.is_none() {
+        match app.gpus.ready() {
+            None => return,
+            Some(g) if !g.has_amd() => {
+                log(
+                    &shots.dir,
+                    &format!("skipped {page:?}: no AMD display adapter"),
+                );
+                shots.index += 1;
+                return;
+            }
+            Some(_) => {}
+        }
+    }
+    app.page = page;
     let pending = *shots.pending.lock().unwrap();
     match pending {
         Some(true) => {
@@ -82,12 +99,28 @@ pub fn step(app: &mut App, ctx: &egui::Context) {
                     format!("{:02}-{:?}.png", shots.index, PAGES[shots.index]).to_lowercase(),
                 );
                 let flag = shots.pending.clone();
+                let dir = shots.dir.clone();
                 ctx.request_screenshot(move |img| {
-                    let _ = std::fs::write(&path, png(&img));
+                    if let Err(e) = std::fs::write(&path, png(&img)) {
+                        log(&dir, &format!("could not write {}: {e}", path.display()));
+                    }
                     *flag.lock().unwrap() = Some(true);
                 });
             }
         }
+    }
+}
+
+/// Notes about the run (skipped pages, failed writes) go to `shots.log` in
+/// the screenshot folder, since the app has no console.
+fn log(dir: &std::path::Path, line: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("shots.log"))
+    {
+        let _ = writeln!(f, "{line}");
     }
 }
 
