@@ -68,6 +68,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .unwrap_or_default();
 
     widgets::card(ui, |ui| {
+        // In a narrow window search gets its own line rather than squeezing in
+        // beside the plan picker.
+        let search_inline = ui.available_width() >= 640.0;
+        let search = |ui: &mut egui::Ui, filter: &mut String, width: f32| {
+            widgets::text_box(
+                ui,
+                egui::TextEdit::singleline(filter)
+                    .hint_text("Search settings")
+                    .desired_width(width),
+            );
+        };
         ui.horizontal(|ui| {
             ui.label(RichText::new("Plan").color(MUTED));
             let current_name = scheme_names
@@ -98,14 +109,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
                 app.toast(ToastKind::Success, "Power plan activated");
             }
-            ui.add_space(12.0);
-            widgets::text_box(
-                ui,
-                egui::TextEdit::singleline(&mut app.power.filter)
-                    .hint_text("Search settings")
-                    .desired_width(220.0),
-            );
+            if search_inline {
+                ui.add_space(12.0);
+                search(ui, &mut app.power.filter, 220.0);
+            }
         });
+        if !search_inline {
+            ui.add_space(6.0);
+            search(ui, &mut app.power.filter, ui.available_width().min(360.0));
+            ui.add_space(2.0);
+        }
         ui.label(
             RichText::new(format!(
                 "GUID {selected}  ·  changes to the active plan apply immediately"
@@ -133,76 +146,51 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let Some(scheme) = st.schemes.iter().find(|s| s.guid == selected) else {
             return;
         };
-        let mut groups: Vec<&str> = Vec::new();
-        for s in &scheme.settings {
-            if !groups.contains(&s.subgroup_name.as_str()) {
-                groups.push(&s.subgroup_name);
+        // One pass: subgroups in first-seen order, each with its matching settings.
+        let mut groups: Vec<(&str, Vec<(usize, &power::Setting)>)> = Vec::new();
+        for (i, s) in scheme.settings.iter().enumerate() {
+            let pos = match groups.iter().position(|(g, _)| *g == s.subgroup_name) {
+                Some(p) => p,
+                None => {
+                    groups.push((&s.subgroup_name, Vec::new()));
+                    groups.len() - 1
+                }
+            };
+            let matches = filter.is_empty()
+                || s.name.to_lowercase().contains(&filter)
+                || s.description.to_lowercase().contains(&filter)
+                || s.guid.to_string().contains(&filter);
+            if matches {
+                groups[pos].1.push((i, s));
             }
         }
-        for (gi, g) in groups.into_iter().enumerate() {
-            let items: Vec<(usize, &power::Setting)> = scheme
-                .settings
-                .iter()
-                .enumerate()
-                .filter(|(_, s)| s.subgroup_name == g)
-                .filter(|(_, s)| {
-                    filter.is_empty()
-                        || s.name.to_lowercase().contains(&filter)
-                        || s.description.to_lowercase().contains(&filter)
-                        || s.guid.to_string().contains(&filter)
-                })
-                .collect();
+        if !filter.is_empty() && groups.iter().all(|(_, items)| items.is_empty()) {
+            widgets::card(ui, |ui| {
+                ui.label(RichText::new("No settings match the search.").color(MUTED));
+            });
+        }
+        for (gi, (g, items)) in groups.into_iter().enumerate() {
             if items.is_empty() {
                 continue;
             }
             widgets::card(ui, |ui| {
                 let title = RichText::new(format!("{g}  ({})", items.len())).family(semibold());
-                widgets::expander(ui, ("pg", g), title, gi == 0 || !filter.is_empty(), |ui| {
-                    // The value editors narrow first, down to a minimum, so the table
-                    // fits narrow windows; the name column gets whatever they leave,
-                    // so names aren't truncated to a few letters.
-                    let fixed = 2.0 * COL_SPACING + 8.0;
-                    let editor_w = ((ui.available_width() - NAME_MIN_WIDTH - fixed) / 2.0)
-                        .clamp(EDITOR_MIN_WIDTH, EDITOR_MAX_WIDTH);
-                    let name_w = (ui.available_width() - 2.0 * editor_w - fixed)
-                        .clamp(NAME_MIN_WIDTH, 420.0);
-                    let mut hover = widgets::TableHover::new(ui, ("pgrid", g));
-                    let grid = egui::Grid::new(("pgrid", g))
-                        .num_columns(3)
-                        .with_row_color(hover.row_color())
-                        .spacing([COL_SPACING, 8.0])
-                        .show(ui, |ui| {
-                            hover.row(ui);
-                            ui.label(RichText::new("Setting").small().color(FAINT));
-                            ui.label(RichText::new("Plugged in").small().color(FAINT));
-                            ui.label(RichText::new("On battery").small().color(FAINT));
-                            ui.end_row();
-                            for (i, s) in items {
-                                hover.row(ui);
-                                let name = if s.name.is_empty() {
-                                    s.guid.to_string()
-                                } else {
-                                    s.name.clone()
-                                };
-                                ui.scope(|ui| {
-                                    ui.set_width(name_w);
-                                    ui.add(egui::Label::new(name).truncate())
-                                })
-                                .inner
-                                .on_hover_text(format!("{}\n\n{}", s.description, s.guid));
-                                for ac in [true, false] {
-                                    let cur = if ac { s.ac } else { s.dc };
-                                    if let Some(v) =
-                                        value_editor(ui, (i, ac), &s.kind, cur, editor_w)
-                                    {
-                                        write = Some((i, ac, v));
-                                    }
-                                }
-                                ui.end_row();
-                            }
-                        });
-                    hover.finish(ui, grid.response.rect);
-                });
+                let mut body = |ui: &mut egui::Ui| {
+                    if let Some(w) = settings_table(ui, g, &items) {
+                        write = Some(w);
+                    }
+                };
+                if filter.is_empty() {
+                    widgets::expander(ui, ("pg", g), title, gi == 0, body);
+                } else {
+                    // While searching every match is shown, whatever groups the
+                    // user collapsed earlier.
+                    ui.label(title);
+                    ui.add_space(6.0);
+                    widgets::separator(ui);
+                    ui.add_space(4.0);
+                    body(ui);
+                }
             });
             ui.add_space(10.0);
         }
@@ -241,8 +229,94 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
 const EDITOR_MAX_WIDTH: f32 = 200.0;
 const EDITOR_MIN_WIDTH: f32 = 130.0;
-const NAME_MIN_WIDTH: f32 = 140.0;
+const NAME_MIN_WIDTH: f32 = 170.0;
 const COL_SPACING: f32 = 16.0;
+
+/// One subgroup's settings. Names wrap rather than being cut short, since
+/// many differ only at the end ("… on battery", "… timeout"). When the two
+/// value editors and a readable name don't fit side by side, each setting
+/// stacks its editors under its name. Returns a value to write.
+fn settings_table(
+    ui: &mut egui::Ui,
+    group: &str,
+    items: &[(usize, &power::Setting)],
+) -> Option<(usize, bool, u32)> {
+    let mut write = None;
+    let fixed = 2.0 * COL_SPACING + 8.0;
+    let width = ui.available_width();
+    let label = |s: &power::Setting| {
+        if s.name.is_empty() {
+            s.guid.to_string()
+        } else {
+            s.name.clone()
+        }
+    };
+    let hover_text = |s: &power::Setting| format!("{}\n\n{}", s.description, s.guid);
+
+    if width < NAME_MIN_WIDTH + 2.0 * EDITOR_MIN_WIDTH + fixed {
+        for (n, (i, s)) in items.iter().enumerate() {
+            if n > 0 {
+                ui.add_space(6.0);
+                widgets::separator(ui);
+            }
+            ui.add_space(6.0);
+            ui.add(egui::Label::new(label(s)).wrap())
+                .on_hover_text(hover_text(s));
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                for ac in [true, false] {
+                    ui.label(
+                        RichText::new(if ac { "Plugged in" } else { "On battery" })
+                            .small()
+                            .color(FAINT),
+                    );
+                    let cur = if ac { s.ac } else { s.dc };
+                    if let Some(v) = value_editor(ui, (*i, ac), &s.kind, cur, EDITOR_MIN_WIDTH) {
+                        write = Some((*i, ac, v));
+                    }
+                    ui.add_space(8.0);
+                }
+            });
+        }
+        return write;
+    }
+
+    // The value editors narrow first, down to a minimum; the name column gets
+    // whatever they leave.
+    let editor_w =
+        ((width - NAME_MIN_WIDTH - fixed) / 2.0).clamp(EDITOR_MIN_WIDTH, EDITOR_MAX_WIDTH);
+    let name_w = (width - 2.0 * editor_w - fixed).clamp(NAME_MIN_WIDTH, 420.0);
+    let mut hover = widgets::TableHover::new(ui, ("pgrid", group));
+    let grid = egui::Grid::new(("pgrid", group))
+        .num_columns(3)
+        .with_row_color(hover.row_color())
+        .spacing([COL_SPACING, 8.0])
+        .show(ui, |ui| {
+            hover.row(ui);
+            ui.label(RichText::new("Setting").small().color(FAINT));
+            ui.label(RichText::new("Plugged in").small().color(FAINT));
+            ui.label(RichText::new("On battery").small().color(FAINT));
+            ui.end_row();
+            for (i, s) in items {
+                hover.row(ui);
+                ui.scope(|ui| {
+                    ui.set_width(name_w);
+                    ui.add(egui::Label::new(label(s)).wrap())
+                })
+                .inner
+                .on_hover_text(hover_text(s));
+                for ac in [true, false] {
+                    let cur = if ac { s.ac } else { s.dc };
+                    if let Some(v) = value_editor(ui, (*i, ac), &s.kind, cur, editor_w) {
+                        write = Some((*i, ac, v));
+                    }
+                }
+                ui.end_row();
+            }
+        });
+    hover.finish(ui, grid.response.rect);
+    write
+}
 
 fn value_editor(
     ui: &mut egui::Ui,

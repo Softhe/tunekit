@@ -20,8 +20,16 @@ pub struct State {
     pub data: Loaded<Vec<PciDevice>>,
     filter: String,
     scope: Scope,
-    /// Device index whose affinity mask is being edited.
-    affinity: Option<usize>,
+    /// The affinity mask being edited; written only when the user applies it.
+    affinity: Option<AffinityDraft>,
+    /// Device index open in the device editor (used when the table is too
+    /// narrow to show every column).
+    editing: Option<usize>,
+}
+
+struct AffinityDraft {
+    device: usize,
+    mask: u64,
 }
 
 pub fn export(app: &App, f: Format) -> Option<String> {
@@ -116,14 +124,31 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .filter(|(_, d)| matches(d, scope, filter))
         .map(|(i, _)| i)
         .collect();
+    let mut open_affinity = None;
+    let mut open_editor = None;
     widgets::card(ui, |ui| {
         if rows.is_empty() {
             ui.label(RichText::new("No devices match the filter.").color(MUTED));
+        } else if fits_full_table(ui.available_width()) {
+            table(ui, devices, &rows, &mut open_affinity, &mut writes);
         } else {
-            table(ui, devices, &rows, &mut app.irq.affinity, &mut writes);
+            compact_table(ui, devices, &rows, &mut open_editor, &mut writes);
         }
     });
+    if open_editor.is_some() {
+        app.irq.editing = open_editor;
+    }
 
+    // The editor first, so an affinity dialog opened from it sits on top.
+    device_editor(app, ui, &mut open_affinity, &mut writes);
+    if let Some(i) = open_affinity
+        && let Some(d) = app.irq.data.ready().and_then(|v| v.get(i))
+    {
+        app.irq.affinity = Some(AffinityDraft {
+            device: i,
+            mask: d.assignment_set_override.unwrap_or(0),
+        });
+    }
     affinity_dialog(app, ui, &mut writes);
 
     for (i, w) in writes {
@@ -134,15 +159,196 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 /// Height of a device row and of the header row.
 const ROW_H: f32 = 48.0;
 const HEADER_H: f32 = 30.0;
-const COL_GAP: f32 = 14.0;
+const COL_GAP: f32 = 12.0;
 /// The columns right of the device name, which scroll sideways together.
 const COLUMNS: [(&str, f32); 5] = [
-    ("MSI", 96.0),
-    ("Message limit", 140.0),
-    ("Priority", 100.0),
-    ("Policy", 170.0),
-    ("Affinity", 150.0),
+    ("MSI", 92.0),
+    ("Message limit", 132.0),
+    ("Priority", 108.0),
+    ("Policy", 176.0),
+    ("Affinity", 120.0),
 ];
+/// The narrowest the device name gets in the full table.
+const NAME_MIN_W: f32 = 200.0;
+
+fn columns_width() -> f32 {
+    COLUMNS.iter().map(|c| c.1).sum::<f32>() + COL_GAP * (COLUMNS.len() - 1) as f32
+}
+
+/// Whether every column fits beside a readable device name. When it doesn't,
+/// the page shows [`compact_table`] instead of hiding columns off to the side.
+fn fits_full_table(width: f32) -> bool {
+    width >= NAME_MIN_W + COL_GAP + columns_width()
+}
+
+/// A short description of a device's settings other than MSI, for the compact
+/// table: "Windows defaults" when none are set.
+fn settings_summary(d: &PciDevice) -> String {
+    let label = |list: &[(u32, &str)], v: u32| {
+        list.iter()
+            .find(|o| o.0 == v)
+            .map_or_else(|| format!("Value {v}"), |o| o.1.to_string())
+    };
+    let mut parts = Vec::new();
+    if let Some(v) = d.message_number_limit {
+        parts.push(format!("Limit {v}"));
+    }
+    if let Some(v) = d.device_priority {
+        parts.push(format!("{} priority", label(DEVICE_PRIORITIES, v)));
+    }
+    if let Some(v) = d.device_policy {
+        parts.push(label(DEVICE_POLICIES, v));
+    }
+    if let Some(m) = d.assignment_set_override.filter(|m| *m != 0) {
+        parts.push(format!("CPU {}", cpu_list(m)));
+    }
+    if parts.is_empty() {
+        "Windows defaults".into()
+    } else {
+        parts.join(" · ")
+    }
+}
+
+/// The device table for narrow windows: the device, its MSI mode, and a
+/// summary of its other settings with an Edit button that opens
+/// [`device_editor`]. Nothing is scrolled out of sight.
+fn compact_table(
+    ui: &mut egui::Ui,
+    devices: &[PciDevice],
+    rows: &[usize],
+    editor: &mut Option<usize>,
+    writes: &mut Vec<(usize, Write)>,
+) {
+    const MSI_W: f32 = 92.0;
+    let width = ui.available_width();
+    let name_w = (width * 0.4).clamp(150.0, 260.0);
+    let rest_w = (width - name_w - MSI_W - 2.0 * COL_GAP).max(80.0);
+    ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+    let row_x = ui.max_rect().x_range();
+    let painter = ui.painter().clone();
+
+    let top = ui.cursor().top();
+    let header_rect = egui::Rect::from_x_y_ranges(row_x, top..=top + HEADER_H);
+    painter.rect_filled(header_rect, 4.0, egui::Color32::from_white_alpha(5));
+    ui.horizontal_top(|ui| {
+        header_cell(ui, "Device", name_w + COL_GAP);
+        header_cell(ui, "MSI", MSI_W + COL_GAP);
+        header_cell(ui, "Other settings", rest_w);
+    });
+
+    for &i in rows {
+        let d = &devices[i];
+        let (row, _) = ui.allocate_exact_size(egui::vec2(width, ROW_H), egui::Sense::hover());
+        let full = egui::Rect::from_x_y_ranges(row_x, row.y_range());
+        if ui.is_enabled() && ui.rect_contains_pointer(full) {
+            painter.rect_filled(full, 4.0, egui::Color32::from_white_alpha(9));
+        }
+        let mut name_ui = ui.new_child(egui::UiBuilder::new().id_salt(("irq-cname", i)).max_rect(
+            egui::Rect::from_min_size(row.min, egui::vec2(name_w, ROW_H)),
+        ));
+        name_cell(&mut name_ui, d, name_w);
+
+        let msi = egui::Rect::from_min_size(
+            row.min + egui::vec2(name_w + COL_GAP, 0.0),
+            egui::vec2(MSI_W, ROW_H),
+        );
+        let mut msi_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(("irq-cmsi", i))
+                .max_rect(msi)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        let mut no_affinity = None;
+        cell(&mut msi_ui, 0, i, d, &mut no_affinity, writes);
+
+        let rest = egui::Rect::from_min_size(
+            msi.right_top() + egui::vec2(COL_GAP, 0.0),
+            egui::vec2(rest_w, ROW_H),
+        );
+        let mut rest_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(("irq-crest", i))
+                .max_rect(rest)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        let edit = rest_ui
+            .button("Edit…")
+            .on_hover_text("Message limit, priority, policy and affinity");
+        if edit.clicked() {
+            *editor = Some(i);
+        }
+        // The summary reads from the left of its column, up to the button.
+        let text =
+            egui::Rect::from_x_y_ranges(rest.left()..=edit.rect.left() - 10.0, rest.y_range());
+        let summary = settings_summary(d);
+        ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(("irq-csum", i))
+                .max_rect(text)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        )
+        .add(egui::Label::new(RichText::new(&summary).small().color(MUTED)).truncate())
+        .on_hover_text(summary);
+    }
+}
+
+/// Every setting of one device, for windows too narrow for the full table.
+/// Like the table, each change is written as soon as it is made.
+fn device_editor(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    open_affinity: &mut Option<usize>,
+    writes: &mut Vec<(usize, Write)>,
+) {
+    let Some(i) = app.irq.editing else { return };
+    let Some(d) = app.irq.data.ready().and_then(|v| v.get(i)).cloned() else {
+        app.irq.editing = None;
+        return;
+    };
+    let mut done = false;
+    let modal = widgets::dialog("irq-device-editor").show(ui.ctx(), |ui| {
+        ui.set_width(440.0);
+        ui.label(RichText::new(&d.name).size(18.0).family(semibold()));
+        let svc = if d.service.is_empty() {
+            "no driver"
+        } else {
+            d.service.as_str()
+        };
+        ui.label(
+            RichText::new(format!("{svc} · {}", d.interrupt_support_label()))
+                .small()
+                .color(FAINT),
+        );
+        ui.add_space(12.0);
+        egui::Grid::new("irq-editor-grid")
+            .num_columns(2)
+            .spacing([16.0, 10.0])
+            .min_row_height(ui.spacing().interact_size.y)
+            .show(ui, |ui| {
+                for (n, (title, _)) in COLUMNS.iter().enumerate() {
+                    ui.label(RichText::new(*title).color(MUTED));
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        cell(ui, n, i, &d, open_affinity, writes);
+                    });
+                    ui.end_row();
+                }
+            });
+        ui.add_space(10.0);
+        ui.label(
+            RichText::new("Changes are saved as you make them and apply after a restart.")
+                .small()
+                .color(FAINT),
+        );
+        ui.add_space(8.0);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            done = widgets::primary_button(ui, "Done").clicked();
+        });
+    });
+    if done || modal.should_close() {
+        app.irq.editing = None;
+    }
+}
 
 /// The device table. The device column stays put while the settings columns
 /// scroll sideways, so in a narrow window every row still says which device
@@ -156,8 +362,10 @@ fn table(
     affinity: &mut Option<usize>,
     writes: &mut Vec<(usize, Write)>,
 ) {
-    let name_w = (ui.available_width() * 0.4).clamp(160.0, 235.0);
-    let cols_w = COLUMNS.iter().map(|c| c.1).sum::<f32>() + COL_GAP * (COLUMNS.len() - 1) as f32;
+    let cols_w = columns_width();
+    // Shown only when everything fits (see `fits_full_table`), so the name
+    // takes the room the columns leave, up to a comfortable width.
+    let name_w = (ui.available_width() - COL_GAP - cols_w).clamp(NAME_MIN_W, 320.0);
     let row_x = ui.max_rect().x_range();
     let scroll_id = ui.scope_id().with("irq-scroll-x");
     let x: f32 = ui.data(|d| d.get_temp(scroll_id)).unwrap_or(0.0);
@@ -496,16 +704,22 @@ pub fn cpu_chips(ui: &mut egui::Ui, mask: &mut u64, cpus: u32) -> bool {
     changed
 }
 
+/// Edits a draft of the affinity mask; nothing is written until Apply, so
+/// picking several CPUs is one registry write and Cancel leaves it untouched.
 fn affinity_dialog(app: &mut App, ui: &mut egui::Ui, writes: &mut Vec<(usize, Write)>) {
-    let Some(i) = app.irq.affinity else { return };
-    let Some(d) = app.irq.data.ready().and_then(|v| v.get(i)).cloned() else {
+    let Some(draft) = &mut app.irq.affinity else {
+        return;
+    };
+    let i = draft.device;
+    let Some(d) = app.irq.data.ready().and_then(|v| v.get(i)) else {
         app.irq.affinity = None;
         return;
     };
+    let stored = d.assignment_set_override.unwrap_or(0);
     let cpus = processor_count();
-    let mut mask = d.assignment_set_override.unwrap_or(0);
-    let mut close = false;
-    egui::Modal::new(egui::Id::unique("affinity")).show(ui.ctx(), |ui| {
+    let mask = &mut draft.mask;
+    let (mut apply, mut cancel) = (false, false);
+    let modal = widgets::dialog("affinity").show(ui.ctx(), |ui| {
         ui.set_width(460.0);
         ui.label(
             RichText::new("Interrupt affinity")
@@ -521,29 +735,80 @@ fn affinity_dialog(app: &mut App, ui: &mut egui::Ui, writes: &mut Vec<(usize, Wr
             );
             ui.add_space(8.0);
         }
-        if cpu_chips(ui, &mut mask, cpus) {
-            writes.push((i, Write::Mask(Some(mask))));
-        }
+        cpu_chips(ui, mask, cpus);
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             if ui.button("All").clicked() {
-                let all = if cpus >= 64 {
+                *mask = if cpus >= 64 {
                     u64::MAX
                 } else {
                     (1u64 << cpus) - 1
                 };
-                writes.push((i, Write::Mask(Some(all))));
             }
             if ui.button("None").clicked() {
-                writes.push((i, Write::Mask(None)));
+                *mask = 0;
             }
-            ui.add_space(ui.available_width() - 70.0);
-            if widgets::primary_button(ui, "Done").clicked() {
-                close = true;
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                apply = widgets::primary_button(ui, "Apply").clicked();
+                cancel = ui.button("Cancel").clicked();
+            });
         });
     });
-    if close || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if apply && *mask != stored {
+        writes.push((i, Write::Mask((*mask != 0).then_some(*mask))));
+    }
+    if apply || cancel || modal.should_close() {
         app.irq.affinity = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device() -> PciDevice {
+        PciDevice {
+            hardware_key: String::new(),
+            path: String::new(),
+            instance_id: String::new(),
+            name: String::new(),
+            service: String::new(),
+            device_priority: None,
+            device_policy: None,
+            assignment_set_override: None,
+            msi_supported: None,
+            message_number_limit: None,
+            interrupt_support: None,
+            max_message_limit: None,
+        }
+    }
+
+    #[test]
+    fn summary_lists_only_what_is_set() {
+        assert_eq!(settings_summary(&device()), "Windows defaults");
+        let d = PciDevice {
+            message_number_limit: Some(4),
+            device_priority: Some(3),
+            device_policy: Some(4),
+            assignment_set_override: Some(0b1100),
+            ..device()
+        };
+        assert_eq!(
+            settings_summary(&d),
+            "Limit 4 · High priority · Specified processors · CPU 2, 3"
+        );
+        // An empty mask means "any CPU", as in the table.
+        let d = PciDevice {
+            assignment_set_override: Some(0),
+            ..device()
+        };
+        assert_eq!(settings_summary(&d), "Windows defaults");
+    }
+
+    #[test]
+    fn full_table_needs_room_for_every_column() {
+        let needed = NAME_MIN_W + COL_GAP + columns_width();
+        assert!(fits_full_table(needed));
+        assert!(!fits_full_table(needed - 1.0));
     }
 }

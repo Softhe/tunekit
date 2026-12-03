@@ -153,18 +153,39 @@ fn adapter_card(ui: &mut egui::Ui, a: &Adapter, primary: bool) {
                     widgets::kv(ui, "PCI ID", format!("{v:04X}:{d:04X}"));
                 }
                 ui.label(RichText::new("Instance").color(MUTED));
-                // Long IDs are shortened to fit the card; the full ID is on hover
-                // and a click copies it.
-                let id = ui
-                    .add(
-                        egui::Label::new(RichText::new(&a.facts.instance_id).small().color(FAINT))
+                // Long IDs are shortened to fit the card; the full ID is on hover,
+                // and the Copy button (or a click on the ID) copies all of it.
+                ui.horizontal(|ui| {
+                    let copy_id = ui.scope_id().with("copied");
+                    let copied_at: Option<f64> = ui.data(|d| d.get_temp(copy_id));
+                    let now = ui.input(|i| i.time);
+                    let recently = copied_at.is_some_and(|t| now - t < 1.5);
+                    if recently {
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_millis(300));
+                    }
+                    let button = ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(if recently { "Copied" } else { "Copy" }).small(),
+                            )
+                            .frame_when_inactive(false),
+                        )
+                        .on_hover_text("Copy the full instance ID");
+                    let id = ui
+                        .add(
+                            egui::Label::new(
+                                RichText::new(&a.facts.instance_id).small().color(FAINT),
+                            )
                             .truncate()
                             .sense(egui::Sense::click()),
-                    )
-                    .on_hover_text(format!("{}\n\nClick to copy", a.facts.instance_id));
-                if id.clicked() {
-                    ui.ctx().copy_text(a.facts.instance_id.clone());
-                }
+                        )
+                        .on_hover_text(format!("{}\n\nClick to copy", a.facts.instance_id));
+                    if button.clicked() || id.clicked() {
+                        ui.ctx().copy_text(a.facts.instance_id.clone());
+                        ui.data_mut(|d| d.insert_temp(copy_id, now));
+                    }
+                });
                 ui.end_row();
             });
     });

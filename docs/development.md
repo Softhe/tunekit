@@ -46,7 +46,7 @@ cargo run
 
 | Variable | Effect |
 |---|---|
-| `TUNEKIT_SHOTS=<dir>` | Visit every page, save a PNG of each to `<dir>`, then exit. Starts from default settings kept in `<dir>\settings.ron`, so it never uses or changes your own. Works headless, for example under `xvfb-run` with lavapipe. |
+| `TUNEKIT_SHOTS=<dir>` | Visit every page, save a PNG of each to `<dir>`, then exit. Pages the machine doesn't offer (AMD without an AMD GPU) are skipped and noted in `<dir>shots.log`, as are failed writes. Starts from default settings kept in `<dir>\settings.ron`, so it never uses or changes your own. Works headless, for example under `xvfb-run` with lavapipe. |
 | `TUNEKIT_SHOTS_SIZE=min` | With `TUNEKIT_SHOTS`, open the window at this size instead of the default: `min` for the smallest size TuneKit allows (860 × 560), or `WIDTHxHEIGHT` in points. Check layout changes at `min`. |
 | `TUNEKIT_MOCK_BUILD=19044` | Demo mode pretends to be that Windows build, to preview greyed-out fixes. |
 | `TUNEKIT_MOCK_OTHER_ACCOUNT=1` | Demo mode pretends the UAC prompt was answered with another administrator account. |
