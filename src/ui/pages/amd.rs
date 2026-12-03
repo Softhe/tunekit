@@ -192,13 +192,13 @@ fn shader_row(app: &mut App, ui: &mut egui::Ui) {
                 .color(WARN),
         );
     }
-    if let Some(m) = sel.filter(|_| sel != current) {
-        if app.report("Shader cache", amd::set_shader_cache(m)) {
-            if let Some(Ok(Some(s))) = app.amd.data.ready_mut().map(|d| &mut d.shader) {
-                s.current = Decoded::Mode(m);
-            }
-            app.needs_reboot("Shader cache");
+    if let Some(m) = sel.filter(|_| sel != current)
+        && app.report("Shader cache", amd::set_shader_cache(m))
+    {
+        if let Some(Ok(Some(s))) = app.amd.data.ready_mut().map(|d| &mut d.shader) {
+            s.current = Decoded::Mode(m);
         }
+        app.needs_reboot("Shader cache");
     }
 }
 

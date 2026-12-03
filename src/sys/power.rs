@@ -245,15 +245,20 @@ pub fn load() -> io::Result<PowerState> {
             unreadable,
         });
     }
+    let active = active_scheme()?;
+    Ok(PowerState { active, schemes })
+}
+
+/// The plan Windows has active right now.
+fn active_scheme() -> io::Result<Guid> {
     let mut active: *mut GUID = std::ptr::null_mut();
     // SAFETY: powrprof allocates the GUID; we copy it and free it with LocalFree.
-    let active = unsafe {
+    unsafe {
         check(PowerGetActiveScheme(std::ptr::null_mut(), &mut active))?;
         let g = Guid::from_sys(&*active);
         LocalFree(active.cast());
-        g
-    };
-    Ok(PowerState { active, schemes })
+        Ok(g)
+    }
 }
 
 pub fn set_active(scheme: Guid) -> io::Result<()> {
@@ -262,15 +267,21 @@ pub fn set_active(scheme: Guid) -> io::Result<()> {
     check(unsafe { PowerSetActiveScheme(std::ptr::null_mut(), &g) })
 }
 
-/// Writes an AC or DC value index; re-applies the scheme if it is the active one
-/// so the change takes effect immediately.
-pub fn write_value(
-    scheme: Guid,
-    s: &Setting,
-    ac: bool,
-    value: u32,
-    is_active: bool,
-) -> io::Result<()> {
+/// Re-applies `scheme` if it is the active plan, so a value just written to it
+/// takes effect immediately. Asks Windows which plan is active instead of
+/// trusting what was active when the page loaded: if the plan was switched
+/// since, re-applying the old one would switch it back.
+pub fn reapply_if_active(scheme: Guid) -> io::Result<()> {
+    if active_scheme()? == scheme {
+        set_active(scheme)
+    } else {
+        Ok(())
+    }
+}
+
+/// Writes an AC or DC value index to the plan. Follow with
+/// [`reapply_if_active`] so a change to the active plan applies now.
+pub fn write_value(scheme: Guid, s: &Setting, ac: bool, value: u32) -> io::Result<()> {
     let (scheme_g, setting_g, subgroup_g) = (scheme.sys(), s.guid.sys(), s.subgroup.sys());
     let sg = if s.subgroup == NO_SUBGROUP {
         std::ptr::null()
@@ -286,12 +297,7 @@ pub fn write_value(
             PowerWriteDCValueIndex(std::ptr::null_mut(), scheme, sg, setting, value)
         }
     };
-    check(r)?;
-    if is_active {
-        set_active(Guid::from_sys(scheme))
-    } else {
-        Ok(())
-    }
+    check(r)
 }
 
 #[cfg(test)]

@@ -11,6 +11,9 @@ pub const IFEO_PATH: &str =
 pub const KERNEL_PATH: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\kernel";
 
 const REG_HEADER: &str = "Windows Registry Editor Version 5.00\r\n\r\n";
+/// Batch files are written as UTF-8; switch the console to that code page so
+/// non-ASCII paths and names (e.g. `C:\Users\José\...`) reach `reg` intact.
+const BAT_HEADER: &str = "@echo off\r\nchcp 65001 >nul\r\nsetlocal\r\n\r\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
@@ -87,20 +90,12 @@ fn bat_delete_key(out: &mut String, key: &str) {
     );
 }
 
-/// `path` itself if it doesn't exist, or the highest of its missing parents, so that a
-/// restore can delete keys created after the export instead of recreating them empty.
-pub fn highest_missing_key(path: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
-    if exists(path) {
-        return None;
-    }
-    let mut missing = path;
-    while let Some((parent, _)) = missing.rsplit_once('\\') {
-        if exists(parent) {
-            break;
-        }
-        missing = parent;
-    }
-    Some(missing.to_string())
+/// `path` if the key doesn't exist, so that a restore deletes it again if it was
+/// created after the export instead of recreating it empty. Only the key itself is
+/// ever deleted, never a missing parent: drivers and Windows may create other keys
+/// under that parent later, and a restore must not remove them.
+pub fn missing_key(path: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
+    (!exists(path)).then(|| path.to_string())
 }
 
 fn bat_dword(out: &mut String, key: &str, name: &str, v: Option<u32>) {
@@ -144,8 +139,8 @@ pub struct IrqExport {
     pub assignment_set_override: Option<u64>,
     pub msi_supported: Option<u32>,
     pub message_number_limit: Option<u32>,
-    /// Highest missing key on the way to the affinity / MSI key at export time
-    /// (see [`highest_missing_key`]); `None` when the key exists.
+    /// The affinity / MSI key if it was missing at export time (see
+    /// [`missing_key`]); `None` when the key exists.
     pub affinity_missing: Option<String>,
     pub msi_missing: Option<String>,
 }
@@ -215,7 +210,7 @@ pub fn irq(devices: &[IrqExport], f: Format) -> String {
             }
         }
         Format::Bat => {
-            out.push_str("@echo off\r\nsetlocal\r\n\r\n");
+            out.push_str(BAT_HEADER);
             for d in devices {
                 let plan = d.restore();
                 for k in &plan.deletes {
@@ -258,7 +253,7 @@ pub fn ifeo(entries: &[IfeoExport], f: Format) -> String {
     if f == Format::Reg {
         out.push_str(REG_HEADER);
     } else {
-        out.push_str("@echo off\r\nsetlocal\r\n\r\n");
+        out.push_str(BAT_HEADER);
     }
     let mut skipped = 0;
     for e in entries {
@@ -295,7 +290,7 @@ pub fn ifeo(entries: &[IfeoExport], f: Format) -> String {
     out
 }
 
-/// `kgroup_missing`: highest missing key on the way to `KGroups\00` at export time.
+/// `kgroup_missing`: `KGroups\00` if that key was missing at export time.
 pub fn scheduling(
     reserved_cpu_sets: Option<u64>,
     small_processor_mask: Option<u64>,
@@ -325,7 +320,7 @@ pub fn scheduling(
             }
         }
         Format::Bat => {
-            out.push_str("@echo off\r\n");
+            out.push_str(BAT_HEADER);
             bat_mask(&mut out, &kernel, "ReservedCpuSets", reserved_cpu_sets);
             match &kgroup_delete {
                 Some(k) => bat_delete_key(&mut out, k),
@@ -336,6 +331,7 @@ pub fn scheduling(
                     small_processor_mask,
                 ),
             }
+            out.push_str("endlocal\r\n");
         }
     }
     out
@@ -377,7 +373,7 @@ pub fn compat(hives: &[(&str, Vec<(String, String)>)], f: Format) -> String {
     out.push_str(if f == Format::Reg {
         REG_HEADER
     } else {
-        "@echo off\r\nsetlocal\r\n\r\n"
+        BAT_HEADER
     });
     let mut skipped = 0;
     for (hive, entries) in hives {
@@ -473,42 +469,41 @@ mod tests {
     }
 
     #[test]
-    fn highest_missing_key_walks_up() {
+    fn missing_key_is_only_the_key_itself() {
         let existing = [r"A", r"A\B"];
         let exists = |p: &str| existing.contains(&p);
-        assert_eq!(highest_missing_key(r"A\B", exists), None);
-        assert_eq!(highest_missing_key(r"A\B\C", exists), Some(r"A\B\C".into()));
-        assert_eq!(
-            highest_missing_key(r"A\B\C\D", exists),
-            Some(r"A\B\C".into())
-        );
+        assert_eq!(missing_key(r"A\B", exists), None);
+        // A missing parent is never returned: other keys may appear under it later.
+        assert_eq!(missing_key(r"A\B\C\D", exists), Some(r"A\B\C\D".into()));
     }
 
     #[test]
     fn irq_restore_deletes_keys_that_did_not_exist() {
         let im = r"P\Device Parameters\Interrupt Management";
-        // Neither key existed: one shared parent is deleted, no empty keys are created.
+        let aff = format!(r"{im}\Affinity Policy");
+        let msi = format!(r"{im}\MessageSignaledInterruptProperties");
+        // Neither key existed: both are deleted, their shared parent is left alone,
+        // and no empty keys are created.
         let d = IrqExport {
             path: "P".into(),
-            affinity_missing: Some(im.into()),
-            msi_missing: Some(im.into()),
+            affinity_missing: Some(aff.clone()),
+            msi_missing: Some(msi.clone()),
             ..Default::default()
         };
         let s = irq(std::slice::from_ref(&d), Format::Reg);
-        assert_eq!(
-            s.matches(&format!("[-HKEY_LOCAL_MACHINE\\{im}]")).count(),
-            1
-        );
-        assert!(!s.contains("Affinity Policy]"));
-        assert!(!s.contains("MessageSignaledInterruptProperties]"));
+        assert!(s.contains(&format!("[-HKEY_LOCAL_MACHINE\\{aff}]")));
+        assert!(s.contains(&format!("[-HKEY_LOCAL_MACHINE\\{msi}]")));
+        assert!(!s.contains(&format!("[-HKEY_LOCAL_MACHINE\\{im}]")));
+        assert!(!s.contains("[HKEY_LOCAL_MACHINE"));
         let b = irq(&[d], Format::Bat);
+        assert!(b.starts_with(BAT_HEADER));
         assert!(b.contains(&format!(
-            r#"reg query "HKLM\{im}" >nul 2>&1 && reg delete "HKLM\{im}" /f"#
+            r#"reg query "HKLM\{aff}" >nul 2>&1 && reg delete "HKLM\{aff}" /f"#
         )));
+        assert!(!b.contains(&format!(r#"reg delete "HKLM\{im}" /f"#)));
         assert!(!b.contains("reg add"));
 
         // Affinity key exists, MSI key doesn't: values for one, key delete for the other.
-        let msi = format!(r"{im}\MessageSignaledInterruptProperties");
         let d = IrqExport {
             path: "P".into(),
             msi_missing: Some(msi.clone()),
@@ -522,13 +517,14 @@ mod tests {
         let d = IrqExport {
             path: "P".into(),
             device_priority: Some(3),
-            affinity_missing: Some(im.into()),
-            msi_missing: Some(im.into()),
+            affinity_missing: Some(aff.clone()),
+            msi_missing: Some(msi.clone()),
             ..Default::default()
         };
         let s = irq(&[d], Format::Reg);
+        assert!(!s.contains(&format!("[-HKEY_LOCAL_MACHINE\\{aff}]")));
         let del = s
-            .find(&format!("[-HKEY_LOCAL_MACHINE\\{im}]"))
+            .find(&format!("[-HKEY_LOCAL_MACHINE\\{msi}]"))
             .expect("delete");
         let add = s.find("\"DevicePriority\"=dword:00000003").expect("write");
         assert!(del < add);

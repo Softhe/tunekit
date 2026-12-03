@@ -31,15 +31,13 @@ pub fn header(app: &mut App, ui: &mut egui::Ui) {
         "Save this power plan as a .pow file",
     )
     .clicked()
-    {
-        if let Some(path) =
+        && let Some(path) =
             crate::sys::shell::save_file_dialog(&format!("{name}.pow"), "Power plan", "pow")
-        {
-            app.background(ui.ctx(), move || {
-                crate::sys::shell::export_power_scheme(&guid.to_string(), &path)
-                    .map(|_| format!("Exported to {}", path.display()))
-            });
-        }
+    {
+        app.background(ui.ctx(), move || {
+            crate::sys::shell::export_power_scheme(&guid.to_string(), &path)
+                .map(|_| format!("Exported to {}", path.display()))
+        });
     }
 }
 
@@ -213,10 +211,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             .find(|s| s.guid == selected)
             .expect("selected");
         let setting = scheme.settings[i].clone();
-        if app.report(
-            &setting.name,
-            power::write_value(selected, &setting, ac, v, selected == active),
-        ) {
+        if app.report(&setting.name, power::write_value(selected, &setting, ac, v)) {
+            // The value is stored even if applying it below fails, so show it.
             if let Some(s) = app
                 .power
                 .data
@@ -230,6 +226,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     s.dc = v;
                 }
             }
+            app.report(
+                &format!("{}: saved, but applying it now failed", setting.name),
+                power::reapply_if_active(selected),
+            );
         }
     }
 }

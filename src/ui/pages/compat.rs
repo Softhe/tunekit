@@ -47,10 +47,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         "Pick an executable to configure the same options as its Properties > Compatibility tab.",
         |ui| {
             ui.horizontal(|ui| {
-                if widgets::primary_button(ui, "Choose program…").clicked() {
-                    if let Some(path) = crate::sys::shell::pick_program_dialog() {
-                        add(app, path.to_string_lossy().into_owned());
-                    }
+                if widgets::primary_button(ui, "Choose program…").clicked()
+                    && let Some(path) = crate::sys::shell::pick_program_dialog()
+                {
+                    add(app, path.to_string_lossy().into_owned());
                 }
                 widgets::checkbox(ui, &mut app.compat.all_users, "For all users");
             });
@@ -182,10 +182,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         } else {
             policy::delete_compat(&e)
         };
-        if app.report(&e.program, r) {
-            if let Some(slot) = app.compat.data.ready_mut().and_then(|l| l.get_mut(i)) {
-                *slot = e;
-            }
+        if app.report(&e.program, r)
+            && let Some(slot) = app.compat.data.ready_mut().and_then(|l| l.get_mut(i))
+        {
+            *slot = e;
         }
     }
     if let Some(e) = remove {
@@ -195,10 +195,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             confirm: "Remove".into(),
             danger: true,
             action: Box::new(move |app, _| {
-                if app.report(&e.program, policy::delete_compat(&e)) {
-                    if let Some(l) = app.compat.data.ready_mut() {
-                        l.retain(|x| !(x.program == e.program && x.root == e.root));
-                    }
+                if app.report(&e.program, policy::delete_compat(&e))
+                    && let Some(l) = app.compat.data.ready_mut()
+                {
+                    l.retain(|x| !(x.program == e.program && x.root == e.root));
                 }
             }),
         });

@@ -87,7 +87,7 @@ If TuneKit crashes, a dialog appears and the details are saved to
 
 ## Building from source
 
-You need [Rust](https://rustup.rs) 1.85 or later.
+You need [Rust](https://rustup.rs) 1.95 or later.
 
 ```
 cargo build --release

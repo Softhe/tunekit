@@ -14,6 +14,7 @@ pub mod shell;
 use crate::core::gpu::GpuSummary;
 use crate::core::tweaks::{self, DwordState, Toggle};
 use std::io;
+use std::path::PathBuf;
 
 /// NUL-terminated UTF-16.
 pub(crate) fn wide(s: &str) -> Vec<u16> {
@@ -21,6 +22,31 @@ pub(crate) fn wide(s: &str) -> Vec<u16> {
 }
 
 pub use platform::platform;
+
+/// Reads a directory path from a `Get*DirectoryW`-style call.
+fn os_dir(get: unsafe extern "system" fn(*mut u16, u32) -> u32, fallback: &str) -> PathBuf {
+    let mut buf = [0u16; 260];
+    // SAFETY: the buffer and its length in characters are passed together.
+    let n = unsafe { get(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() {
+        return PathBuf::from(fallback);
+    }
+    PathBuf::from(String::from_utf16_lossy(&buf[..n]))
+}
+
+/// `System32`, asked of Windows rather than built from `%SystemRoot%`: TuneKit
+/// runs elevated, and the environment it inherits can be set by any program the
+/// user runs, so it must not decide which system tools get launched.
+pub(crate) fn system32_dir() -> PathBuf {
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+    os_dir(GetSystemDirectoryW, r"C:\Windows\System32")
+}
+
+/// The Windows directory; see [`system32_dir`] for why it isn't `%SystemRoot%`.
+pub(crate) fn windows_dir() -> PathBuf {
+    use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+    os_dir(GetSystemWindowsDirectoryW, r"C:\Windows")
+}
 
 pub fn gpus() -> io::Result<GpuSummary> {
     devices::display_adapters().map(GpuSummary::new)

@@ -406,7 +406,9 @@ impl App {
     pub fn ask_reboot(&mut self) {
         self.ask(Confirm {
             title: "Restart now?".into(),
-            body: "Windows will restart in 5 seconds. Save your work first.".into(),
+            body: "Windows will restart right away. Save your work first; apps with unsaved \
+                   changes can hold up the restart until you close them."
+                .into(),
             confirm: "Restart".into(),
             danger: true,
             action: Box::new(|app, ctx| {

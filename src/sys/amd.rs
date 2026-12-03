@@ -229,12 +229,20 @@ pub fn profile_path(driver_key: &str) -> Option<String> {
 // ---------------------------------------------------- RadeonSettings conflict
 
 /// `Program Files\AMD\CNext\CNext`, on whichever drive Windows is installed.
-/// `ProgramW6432` names the 64-bit folder even from a 32-bit process.
+/// The folder comes from the (admin-only) registry, not `%ProgramFiles%`: this
+/// path is renamed with administrator rights, and the environment TuneKit
+/// inherits can be set by any program the user runs.
 fn cnext() -> PathBuf {
-    std::env::var_os("ProgramW6432")
-        .or_else(|| std::env::var_os("ProgramFiles"))
-        .map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from)
-        .join(r"AMD\CNext\CNext")
+    reg::string(
+        HKLM,
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion",
+        "ProgramFilesDir",
+    )
+    .ok()
+    .flatten()
+    .filter(|s| !s.is_empty())
+    .map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from)
+    .join(r"AMD\CNext\CNext")
 }
 
 /// True if both modern RadeonSoftware.exe and the legacy RadeonSettings.exe are
