@@ -512,13 +512,40 @@ pub fn chip(ui: &mut Ui, on: bool, text: &str) -> Response {
     )
 }
 
+/// A colour swatch, label and value. Drawn as one widget of known size, so a
+/// row of them in `horizontal_wrapped` wraps between entries instead of
+/// running off the edge (a nested `horizontal` group can't be wrapped).
 pub fn legend(ui: &mut Ui, color: Color32, label: &str, value: &str) {
-    ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-        ui.painter().rect_filled(r, 2.0, color);
-        ui.label(RichText::new(label).color(MUTED));
-        ui.label(RichText::new(value).family(semibold()));
-    });
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    let label = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), body.clone(), MUTED);
+    let value = ui.painter().layout_no_wrap(
+        value.to_string(),
+        egui::FontId::new(body.size, semibold()),
+        ui.visuals().text_color(),
+    );
+    let gap = ui.spacing().item_spacing.x;
+    let size = Vec2::new(
+        10.0 + gap + label.size().x + gap + value.size().x,
+        label.size().y.max(value.size().y),
+    );
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let p = ui.painter();
+    let swatch = egui::Rect::from_min_size(
+        egui::pos2(rect.left(), rect.center().y - 5.0),
+        Vec2::splat(10.0),
+    );
+    p.rect_filled(swatch, 2.0, color);
+    let x = swatch.right() + gap;
+    let y = |h: f32| rect.center().y - h / 2.0;
+    let value_x = x + label.size().x + gap;
+    let (lh, vh) = (label.size().y, value.size().y);
+    p.galley(egui::pos2(x, y(lh)), label, MUTED);
+    p.galley(egui::pos2(value_x, y(vh)), value, TEXT);
 }
 
 pub fn kv(ui: &mut Ui, k: &str, v: impl Into<egui::WidgetText>) {
@@ -620,6 +647,23 @@ pub fn checkbox_named(ui: &mut Ui, checked: &mut bool, text: &str, name: &str) -
         }
     }
     resp
+}
+
+/// The width [`selector_bar`] takes for `labels` (measured with every tab
+/// semibold, so it never comes out short), for laying out the controls beside it.
+pub fn selector_bar_width(ui: &Ui, labels: &[&str]) -> f32 {
+    let tabs: f32 = labels
+        .iter()
+        .map(|l| {
+            let font = egui::FontId::new(14.0, semibold());
+            ui.painter()
+                .layout_no_wrap((*l).to_string(), font, TEXT)
+                .size()
+                .x
+                + 24.0
+        })
+        .sum();
+    tabs + 2.0 * labels.len().saturating_sub(1) as f32
 }
 
 /// Windows 11 SelectorBar: text tabs, the selected one semibold with a short

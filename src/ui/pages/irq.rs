@@ -71,25 +71,37 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     );
     ui.add_space(12.0);
 
-    ui.horizontal(|ui| {
+    const SCOPES: [(Scope, &str); 4] = [
+        (Scope::All, "All"),
+        (Scope::MsiCapable, "MSI capable"),
+        (Scope::Graphics, "Graphics"),
+        (Scope::Audio, "HD Audio"),
+    ];
+    // The filter box gives up width first; in a narrow window the scopes move
+    // to their own line instead of running off the edge.
+    let labels = SCOPES.map(|(_, l)| l);
+    let room = ui.available_width() - widgets::selector_bar_width(ui, &labels) - 8.0;
+    let filter_width = room.min(280.0);
+    let one_line = filter_width >= 180.0;
+    let mut filter = |ui: &mut egui::Ui, width: f32| {
         widgets::text_box(
             ui,
             egui::TextEdit::singleline(&mut app.irq.filter)
                 .hint_text("Filter by name, service or ID")
-                .desired_width(280.0),
+                .desired_width(width),
         );
-        ui.add_space(8.0);
-        widgets::selector_bar(
-            ui,
-            &mut app.irq.scope,
-            &[
-                (Scope::All, "All"),
-                (Scope::MsiCapable, "MSI capable"),
-                (Scope::Graphics, "Graphics"),
-                (Scope::Audio, "HD Audio"),
-            ],
-        );
-    });
+    };
+    if one_line {
+        ui.horizontal(|ui| {
+            filter(ui, filter_width);
+            ui.add_space(8.0);
+            widgets::selector_bar(ui, &mut app.irq.scope, &SCOPES);
+        });
+    } else {
+        filter(ui, ui.available_width().min(280.0));
+        ui.add_space(4.0);
+        widgets::selector_bar(ui, &mut app.irq.scope, &SCOPES);
+    }
     ui.add_space(8.0);
 
     let (scope, filter) = (app.irq.scope, app.irq.filter.as_str());
@@ -99,6 +111,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let devices = app.irq.data.ready().map_or(&[][..], Vec::as_slice);
 
     widgets::card(ui, |ui| {
+        // A solid bar whenever the table is wider than the card: the right-hand
+        // columns are then off screen, and a bar that appears only on hover
+        // hides that they exist.
+        ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
         egui::ScrollArea::horizontal().show(ui, |ui| {
             let mut hover = widgets::TableHover::new(ui, "irq");
             let grid = egui::Grid::new("irq_grid")

@@ -25,6 +25,24 @@ const PAGES: &[Page] = &[
     Page::Memory,
 ];
 
+/// Window size for screenshots from `TUNEKIT_SHOTS_SIZE`: `WIDTHxHEIGHT` in
+/// points, or `min` for the smallest window the app allows. Only read when
+/// `TUNEKIT_SHOTS` is set.
+pub fn window_size() -> Option<[f32; 2]> {
+    std::env::var_os("TUNEKIT_SHOTS")?;
+    let s = std::env::var("TUNEKIT_SHOTS_SIZE").ok()?;
+    if s.eq_ignore_ascii_case("min") {
+        return Some(super::MIN_WINDOW);
+    }
+    let (w, h) = s.split_once(['x', 'X'])?;
+    Some([w.trim().parse().ok()?, h.trim().parse().ok()?])
+}
+
+/// Settings file for a screenshot run, inside the screenshot folder.
+pub fn persistence_path() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("TUNEKIT_SHOTS")?).join("settings.ron"))
+}
+
 impl Shots {
     pub fn from_env() -> Option<Self> {
         let dir = PathBuf::from(std::env::var_os("TUNEKIT_SHOTS")?);

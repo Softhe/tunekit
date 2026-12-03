@@ -14,6 +14,9 @@ use egui::{Color32, CornerRadius, Margin, RichText, Stroke};
 use std::sync::mpsc;
 use theme::*;
 
+/// Smallest window (in points) every page must fit without clipping.
+pub const MIN_WINDOW: [f32; 2] = [860.0, 560.0];
+
 pub fn run() -> eframe::Result {
     let mut viewport = egui::ViewportBuilder::default();
     // Title bar and taskbar icon; the .exe's own icon is a resource (build.rs).
@@ -24,12 +27,15 @@ pub fn run() -> eframe::Result {
     let mut options = eframe::NativeOptions {
         viewport: viewport
             .with_title("TuneKit")
-            .with_inner_size([1180.0, 780.0])
-            .with_min_inner_size([860.0, 560.0]),
+            .with_inner_size(shots::window_size().unwrap_or([1180.0, 780.0]))
+            .with_min_inner_size(MIN_WINDOW),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
     options.wgpu_options.wgpu_setup = gpu::setup();
+    // Screenshot runs keep their own settings file, so they start from defaults
+    // at the requested size and never read or change the user's settings.
+    options.persistence_path = shots::persistence_path();
     crate::trace::mark("run_native");
     eframe::run_native(
         "TuneKit",
@@ -278,6 +284,9 @@ pub struct App {
     icons: bool,
     /// The app icon, shown at the top of the navigation pane.
     logo: Option<(u32, egui::TextureHandle)>,
+    /// The page the navigation pane last scrolled into view, so a page chosen
+    /// some other way (restored at start, a link) is never hidden below the fold.
+    nav_revealed: Option<Page>,
     elevated: bool,
     /// Set when TuneKit runs as another account than the signed-in user, so
     /// per-user settings would change that other account.
@@ -325,6 +334,7 @@ impl App {
             page: settings.page,
             icons,
             logo: None,
+            nav_revealed: None,
             elevated: sys::shell::is_elevated(),
             other_account: sys::shell::other_account(),
             toasts: Vec::new(),
@@ -434,10 +444,20 @@ impl App {
                 bottom: 14,
             }))
             .show(ui, |ui| self.sidebar_footer(ui));
-        egui::ScrollArea::vertical()
+        let nav = egui::ScrollArea::vertical()
             .id_salt("nav_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| self.sidebar_nav(ui));
+        // In a short window, items scrolled under the footer would otherwise look
+        // cut off rather than scrollable; a divider marks where the list continues.
+        if nav.inner {
+            let r = nav.inner_rect;
+            ui.painter().hline(
+                r.x_range().shrink(6.0),
+                r.bottom(),
+                Stroke::new(1.0, BORDER),
+            );
+        }
     }
 
     fn sidebar_footer(&mut self, ui: &mut egui::Ui) {
@@ -462,7 +482,7 @@ impl App {
         }
     }
 
-    fn sidebar_nav(&mut self, ui: &mut egui::Ui) {
+    fn sidebar_nav(&mut self, ui: &mut egui::Ui) -> bool {
         ui.add_space(14.0);
         ui.horizontal(|ui| {
             ui.add_space(12.0);
@@ -499,15 +519,19 @@ impl App {
                 if p == Page::Amd && !has_amd {
                     continue;
                 }
-                if self
-                    .nav_button(ui, p.icon(), p.title(), p.color(), self.page == p)
-                    .clicked()
-                {
+                let resp = self.nav_button(ui, p.icon(), p.title(), p.color(), self.page == p);
+                if resp.clicked() {
                     self.page = p;
+                }
+                if self.page == p && self.nav_revealed != Some(p) {
+                    resp.scroll_to_me(None);
+                    self.nav_revealed = Some(p);
                 }
             }
         }
         ui.add_space(8.0);
+        // Whether part of the list is scrolled out of view below.
+        ui.min_rect().bottom() > ui.clip_rect().bottom() + 1.0
     }
 
     /// A Windows 11 navigation item: subtle fill on hover and selection, and a

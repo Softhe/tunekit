@@ -153,7 +153,18 @@ fn adapter_card(ui: &mut egui::Ui, a: &Adapter, primary: bool) {
                     widgets::kv(ui, "PCI ID", format!("{v:04X}:{d:04X}"));
                 }
                 ui.label(RichText::new("Instance").color(MUTED));
-                ui.label(RichText::new(&a.facts.instance_id).small().color(FAINT));
+                // Long IDs are shortened to fit the card; the full ID is on hover
+                // and a click copies it.
+                let id = ui
+                    .add(
+                        egui::Label::new(RichText::new(&a.facts.instance_id).small().color(FAINT))
+                            .truncate()
+                            .sense(egui::Sense::click()),
+                    )
+                    .on_hover_text(format!("{}\n\nClick to copy", a.facts.instance_id));
+                if id.clicked() {
+                    ui.ctx().copy_text(a.facts.instance_id.clone());
+                }
                 ui.end_row();
             });
     });
