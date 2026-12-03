@@ -152,7 +152,8 @@ pub fn decode_prior(s: &str) -> Option<DwordState> {
 
 const DWM: &str = r"SOFTWARE\Microsoft\Windows\DWM";
 pub const GRAPHICS_DRIVERS: &str = r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers";
-const WIKI: &str = "https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki";
+/// TuneKit's GitHub wiki, where the "?" buttons point.
+const WIKI: &str = "https://github.com/Softhe/tunekit/wiki";
 
 pub const TOGGLES: &[Toggle] = &[
     Toggle {
@@ -168,7 +169,7 @@ pub const TOGGLES: &[Toggle] = &[
         on: 5,
         off: DwordState::Absent,
         needs_reboot: true,
-        wiki: "https://github.com/RedDot-3ND7355/AMD-GPU-FIX/wiki/MPO",
+        wiki: "https://github.com/Softhe/tunekit/wiki/Graphics-fixes#disable-multi-plane-overlay-mpo",
         requires: Requires::Any,
     },
     Toggle {
@@ -184,7 +185,7 @@ pub const TOGGLES: &[Toggle] = &[
         on: 0,
         off: DwordState::Absent,
         needs_reboot: true,
-        wiki: "https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki/OverlayMinFPS",
+        wiki: "https://github.com/Softhe/tunekit/wiki/Graphics-fixes#remove-overlay-minimum-fps",
         requires: Requires::Build(22000, "Windows 11"),
     },
     Toggle {
@@ -200,7 +201,7 @@ pub const TOGGLES: &[Toggle] = &[
         on: 1,
         off: DwordState::Absent,
         needs_reboot: true,
-        wiki: "https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki/Disable-Overlays",
+        wiki: "https://github.com/Softhe/tunekit/wiki/Graphics-fixes#disable-hardware-overlays-entirely",
         requires: Requires::Any,
     },
     Toggle {
@@ -216,7 +217,7 @@ pub const TOGGLES: &[Toggle] = &[
         on: 1,
         off: DwordState::Absent,
         needs_reboot: true,
-        wiki: "https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki/HAGS",
+        wiki: "https://github.com/Softhe/tunekit/wiki/Graphics-fixes#disable-hardware-accelerated-gpu-scheduling",
         requires: Requires::GpuScheduling,
     },
     Toggle {
@@ -231,7 +232,7 @@ pub const TOGGLES: &[Toggle] = &[
         on: 10,
         off: DwordState::Absent,
         needs_reboot: true,
-        wiki: "https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki/TDR",
+        wiki: "https://github.com/Softhe/tunekit/wiki/Graphics-fixes#extend-gpu-timeout-tdr-delay",
         requires: Requires::Any,
     },
     Toggle {
@@ -247,7 +248,7 @@ pub const TOGGLES: &[Toggle] = &[
         on: 2,
         off: DwordState::Set(0),
         needs_reboot: false,
-        wiki: "https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki/Force-Direct-Flip",
+        wiki: "https://github.com/Softhe/tunekit/wiki/Graphics-fixes#force-fullscreen-direct-flip",
         requires: Requires::Any,
     },
     Toggle {
@@ -265,7 +266,7 @@ pub const TOGGLES: &[Toggle] = &[
         on: 0,
         off: DwordState::Absent,
         needs_reboot: false,
-        wiki: "https://support.microsoft.com/topic/3f006843-2c7e-4ed0-9a5e-f9389e535952",
+        wiki: "https://github.com/Softhe/tunekit/wiki/Graphics-fixes#disable-optimizations-for-windowed-games",
         requires: Requires::Build(22621, "Windows 11 22H2"),
     },
 ];
@@ -321,7 +322,8 @@ pub const TDR_LEVELS: &[(&str, DwordState)] = &[
     ("Recover to VGA", DwordState::Set(2)),
     ("Recover (driver default)", DwordState::Set(3)),
 ];
-pub const TDR_LEVEL_WIKI: &str = "https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki/TDRLevel";
+pub const TDR_LEVEL_WIKI: &str =
+    "https://github.com/Softhe/tunekit/wiki/Graphics-fixes#gpu-timeout-detection-level";
 
 /// The [`TDR_LEVELS`] entry for a stored `TdrLevel`, `None` for a value that
 /// isn't one of them (so the UI can show it as is, and any choice changes it).

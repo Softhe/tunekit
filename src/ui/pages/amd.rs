@@ -28,9 +28,10 @@ fn load() -> std::io::Result<Data> {
     })
 }
 
-const WIKI_ULPS: &str = "https://github.com/RedDot-3ND7355/AMD-GPU-FIX/wiki/ULPS";
-const WIKI_SHADER: &str = "https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki/SHADER-CACHE-(AMD)";
-const WIKI_DX: &str = "https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki/DX---Navi-Switches-(AMD)";
+const WIKI_ULPS: &str =
+    "https://github.com/Softhe/tunekit/wiki/AMD-driver#ultra-low-power-state-ulps";
+const WIKI_SHADER: &str = "https://github.com/Softhe/tunekit/wiki/AMD-driver#shader-cache-mode";
+const WIKI_DX: &str = "https://github.com/Softhe/tunekit/wiki/AMD-driver#direct3d-driver-selection";
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if !with_data(ui, "AMD driver settings", &mut app.amd.data, load) {

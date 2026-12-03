@@ -22,7 +22,7 @@ almost everything it changes is system-wide.
 
 | Page | What you can do |
 |---|---|
-| **Overview** | See every display adapter (vendor, integrated or discrete, driver version), which fixes are applied, and a link to the right driver download. |
+| **Overview** | See every display adapter (vendor, integrated or discrete, driver version), which fixes are applied, and a link to the right driver download (NVCleanstall for NVIDIA). |
 | **Graphics fixes** | Turn off multiplane overlays (MPO) and hardware overlays, remove the overlay minimum FPS, turn off hardware-accelerated GPU scheduling, raise the TDR delay or change TDR level, force fullscreen direct flip, and turn off optimizations for windowed games. |
 | **AMD driver** | Turn ULPS on or off, change the shader cache mode, switch the DX9/DX11 driver path on Navi cards (restarting only the affected adapter), and repair a broken legacy Radeon Settings install. |
 | **Interrupts** | Per PCI device: MSI on or off, message limit, interrupt priority, policy and CPU affinity. Filter to HD Audio devices. |
@@ -33,8 +33,13 @@ almost everything it changes is system-wide.
 | **Compatibility** | Edit compatibility layers per program (DPI scaling, Windows version, fullscreen optimizations and so on), for the current user or all users. |
 | **Memory** | Live memory list sizes. Purge the standby list, low-priority standby list, modified list or all working sets, from a button or a global hotkey. |
 
+The [wiki](https://github.com/Softhe/tunekit/wiki) explains every page and setting. The `?` buttons in
+the app open the matching section.
+
 Interrupts, CPU scheduling, process priorities and compatibility can each be exported as a
-`.reg` file or a `.bat` script that restores the exact state at export time.
+`.reg` file or a `.bat` script that writes the exported settings back. Running a process priorities
+or compatibility export doesn't remove programs added after the export. The wiki page for each
+section says what its export undoes.
 
 ## Safe by design
 
@@ -105,9 +110,8 @@ and `cargo test` before opening a pull request; CI checks all three on Windows a
 
 ## Acknowledgements
 
-The descriptions of several graphics and AMD fixes link to the
-[MPO-GPU-FIX wiki](https://github.com/RedDot-3ND7355/MPO-GPU-FIX/wiki), which documents them in
-more depth.
+The [MPO-GPU-FIX](https://github.com/RedDot-3ND7355/MPO-GPU-FIX) project by RedDot-3ND7355 also documents
+several of the graphics and AMD fixes.
 
 ## License
 
