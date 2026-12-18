@@ -246,9 +246,16 @@ pub enum ToastKind {
 struct Toast {
     kind: ToastKind,
     text: String,
-    until: f64,
+    until: Option<std::time::Instant>,
 }
 
+impl Toast {
+    fn start(&mut self, now: std::time::Instant) {
+        self.until.get_or_insert_with(|| {
+            now + std::time::Duration::from_secs(if self.kind == ToastKind::Error { 9 } else { 4 })
+        });
+    }
+}
 pub type ConfirmAction = Box<dyn FnOnce(&mut App, &egui::Context)>;
 
 pub struct Confirm {
@@ -372,7 +379,7 @@ impl App {
         self.toasts.push(Toast {
             kind,
             text: text.into(),
-            until: f64::NAN,
+            until: None,
         });
     }
 
@@ -649,7 +656,7 @@ impl App {
             });
     }
 
-    fn header(&mut self, ui: &mut egui::Ui) {
+    fn header(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame) {
         let page = self.page;
         let icons = self.icons;
         egui::Sides::new().height(64.0).shrink_left().show(
@@ -675,7 +682,7 @@ impl App {
                 {
                     self.refresh_page(ui.ctx());
                 }
-                pages::header_actions(self, ui);
+                pages::header_actions(self, ui, frame);
             },
         );
         ui.add_space(14.0);
@@ -689,7 +696,7 @@ impl App {
             }
             Page::Graphics => self.graphics.data.reset(),
             Page::Amd => self.amd.data.reset(),
-            Page::Interrupts => self.irq.data.reset(),
+            Page::Interrupts => self.irq.reset(),
             Page::Displays => self.displays.data.reset(),
             Page::Power => self.power.data.reset(),
             Page::Scheduling => self.sched.data.reset(),
@@ -700,13 +707,15 @@ impl App {
     }
 
     fn toasts(&mut self, ctx: &egui::Context) {
-        let now = ctx.input(|i| i.time);
+        let now = std::time::Instant::now();
         for t in &mut self.toasts {
-            if t.until.is_nan() {
-                t.until = now + if t.kind == ToastKind::Error { 9.0 } else { 4.0 };
+            if t.until.is_none() {
+                ctx.request_repaint();
+                t.start(now);
             }
         }
-        self.toasts.retain(|t| t.until > now);
+        self.toasts
+            .retain(|t| t.until.is_some_and(|deadline| deadline > now));
         if self.toasts.is_empty() {
             return;
         }
@@ -715,9 +724,10 @@ impl App {
         let next = self
             .toasts
             .iter()
-            .map(|t| t.until)
-            .fold(f64::INFINITY, f64::min);
-        ctx.request_repaint_after_secs((next - now) as f32);
+            .filter_map(|t| t.until)
+            .min()
+            .expect("active toast");
+        ctx.request_repaint_after(next - now);
         egui::Area::new(egui::Id::unique("toasts"))
             .anchor(
                 egui::Align2::RIGHT_BOTTOM,
@@ -901,7 +911,7 @@ impl eframe::App for App {
                 bottom: 0,
             }))
             .show(ui, |ui| {
-                self.header(ui);
+                self.header(ui, _frame);
                 egui::ScrollArea::vertical()
                     .id_salt(self.page)
                     .auto_shrink([false, false])
@@ -958,4 +968,25 @@ fn load_logo(ctx: &egui::Context, px: u32) -> Option<egui::TextureHandle> {
         &icon.rgba,
     );
     Some(ctx.load_texture("tunekit-logo", image, egui::TextureOptions::LINEAR))
+}
+
+#[cfg(test)]
+mod toast_tests {
+    use super::*;
+    #[test]
+    fn deadlines_start_after_blocking_dialog() {
+        use std::time::{Duration, Instant};
+        let before = Instant::now();
+        let after = before + Duration::from_secs(60);
+        for (kind, secs) in [(ToastKind::Success, 4), (ToastKind::Error, 9)] {
+            let mut t = Toast {
+                kind,
+                text: String::new(),
+                until: None,
+            };
+            t.start(after);
+            t.start(after + Duration::from_secs(1));
+            assert_eq!(t.until, Some(after + Duration::from_secs(secs)));
+        }
+    }
 }

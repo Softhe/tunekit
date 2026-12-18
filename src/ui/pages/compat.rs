@@ -1,6 +1,6 @@
 use super::{App, Loaded, ToastKind, with_data};
 use crate::core::compat::{GROUPS, Layers};
-use crate::core::export::{self, Format};
+
 use crate::core::tweaks::Root;
 use crate::sys::policy::{self, CompatEntry};
 use crate::ui::theme::*;
@@ -11,24 +11,6 @@ use egui::RichText;
 pub struct State {
     pub data: Loaded<Vec<CompatEntry>>,
     all_users: bool,
-}
-
-pub fn export(app: &App, f: Format) -> Option<String> {
-    let entries = app.compat.data.ready()?;
-    let hive = |r: Root| -> Vec<(String, String)> {
-        entries
-            .iter()
-            .filter(|e| e.root == r && e.layers.has_flags())
-            .map(|e| (e.program.clone(), e.layers.to_value()))
-            .collect()
-    };
-    Some(export::compat(
-        &[
-            (Root::LocalMachine.reg_name(), hive(Root::LocalMachine)),
-            (Root::CurrentUser.reg_name(), hive(Root::CurrentUser)),
-        ],
-        f,
-    ))
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -73,7 +55,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         |a| format!("User {}", a.running_as),
     );
 
-    let entries = app.compat.data.ready().cloned().unwrap_or_default();
+    let entries = app.compat.data.ready().expect("loaded");
     if entries.is_empty() {
         widgets::empty_state(
             ui,

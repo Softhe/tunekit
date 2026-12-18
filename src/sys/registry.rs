@@ -48,7 +48,7 @@ pub fn key_exists(r: Root, path: &str) -> bool {
 
 pub fn subkeys(r: Root, path: &str) -> io::Result<Vec<String>> {
     match open(r, path)? {
-        Some(k) => Ok(k.enum_keys().filter_map(Result::ok).collect()),
+        Some(k) => k.enum_keys().collect(),
         None => Ok(Vec::new()),
     }
 }
@@ -62,13 +62,22 @@ pub fn raw(r: Root, path: &str, name: &str) -> io::Result<Option<RegValue<'stati
 
 /// Reads a DWORD, also accepting QWORD and numeric strings (some tools write those).
 pub fn dword(r: Root, path: &str, name: &str) -> io::Result<Option<u32>> {
-    Ok(raw(r, path, name)?.and_then(|v| value_as_u32(&v)))
+    raw(r, path, name)?
+        .map(|v| {
+            value_as_u32(&v).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(r"Unsupported number: {path}\{name}"),
+                )
+            })
+        })
+        .transpose()
 }
 
 pub fn value_as_u32(v: &RegValue) -> Option<u32> {
     match v.vtype {
-        REG_DWORD if v.bytes.len() >= 4 => Some(u32::from_le_bytes(v.bytes[..4].try_into().ok()?)),
-        REG_QWORD if v.bytes.len() >= 8 => {
+        REG_DWORD if v.bytes.len() == 4 => Some(u32::from_le_bytes(v.bytes[..4].try_into().ok()?)),
+        REG_QWORD if v.bytes.len() == 8 => {
             u32::try_from(u64::from_le_bytes(v.bytes[..8].try_into().ok()?)).ok()
         }
         REG_SZ | REG_EXPAND_SZ => decode_sz(&v.bytes).trim().parse().ok(),
@@ -102,9 +111,19 @@ pub fn multi_string(r: Root, path: &str, name: &str) -> io::Result<Option<Vec<St
 }
 
 pub fn binary_mask(r: Root, path: &str, name: &str) -> io::Result<Option<u64>> {
-    Ok(raw(r, path, name)?
-        .filter(|v| v.vtype == REG_BINARY)
-        .map(|v| crate::core::export::mask_from_bytes(&v.bytes)))
+    raw(r, path, name)?
+        .map(|v| {
+            (v.vtype == REG_BINARY)
+                .then(|| crate::core::export::mask_from_bytes(&v.bytes))
+                .flatten()
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(r"Unsupported mask: {path}\{name} ({} bytes)", v.bytes.len()),
+                    )
+                })
+        })
+        .transpose()
 }
 
 pub fn set_dword(r: Root, path: &str, name: &str, v: u32) -> io::Result<()> {
@@ -148,14 +167,6 @@ pub fn apply_dword(r: Root, path: &str, name: &str, state: DwordState) -> io::Re
     }
 }
 
-pub fn delete_subkey(r: Root, parent: &str, child: &str) -> io::Result<()> {
-    let k = open_write(r, parent)?;
-    match k.delete_subkey_all(child) {
-        Err(e) if not_found(&e) => Ok(()),
-        other => other,
-    }
-}
-
 /// Deletes `parent\child` if it exists and has no values and no subkeys, so that
 /// removing an entry doesn't leave an empty key behind.
 pub fn delete_key_if_empty(r: Root, parent: &str, child: &str) -> io::Result<()> {
@@ -179,8 +190,38 @@ pub fn string_values(r: Root, path: &str) -> io::Result<Vec<(String, String)>> {
         return Ok(Vec::new());
     };
     Ok(k.enum_values()
-        .filter_map(Result::ok)
+        .collect::<io::Result<Vec<_>>>()?
+        .into_iter()
         .filter(|(_, v)| v.vtype == REG_SZ)
         .map(|(n, v)| (n, decode_sz(&v.bytes)))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_not_found_means_missing() {
+        assert_eq!(
+            opt::<u32>(Err(io::ErrorKind::NotFound.into())).unwrap(),
+            None
+        );
+        for kind in [
+            io::ErrorKind::PermissionDenied,
+            io::ErrorKind::InvalidData,
+            io::ErrorKind::Other,
+        ] {
+            assert_eq!(opt::<u32>(Err(kind.into())).unwrap_err().kind(), kind);
+        }
+    }
+    #[test]
+    fn invalid_width_is_not_a_number() {
+        for n in [0, 1, 3, 5, 8] {
+            let value = RegValue {
+                vtype: REG_DWORD,
+                bytes: vec![0; n].into(),
+            };
+            assert_eq!(value_as_u32(&value), None);
+        }
+    }
 }

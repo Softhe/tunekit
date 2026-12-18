@@ -1,0 +1,25 @@
+# Status — branch `t3/code-audit-bugs-fixes`
+
+Updated 2026-12-18.
+
+## Done
+- Audit findings TK-01…TK-12 fixed in the working tree (uncommitted), base `a8f5415`.
+- `cargo test` (59), `cargo clippy -D warnings`, `cargo fmt --check` pass.
+- VM tests on LTSC 2024 (26100.1742) and LTSC 2021 (19044.1288, PowerShell 5.1). Evidence and full results:
+  `C:\Users\Administrator\TestEvidence\tunekit-2026-12-16-audit-fixes\RESULTS.md`.
+  The restore fixes (TK-01, 03, 05, 06, 07, 11) pass on both. Both VMs reverted to "Clean install + SSH + Tools".
+
+## Follow-up after VM testing
+- Registry files skip absent keys. Batch restores retain full value rollback for those keys.
+- Interrupts and Process priorities show per-entry diagnostics and keep other entries editable.
+- Priority removal preserves unrelated data and hides foreign-only entries on reload.
+- Toast deadlines use monotonic time. Save dialogs are owned by the TuneKit window.
+- Interactive Explorer batch launches wait for a key when detected.
+- Local build, 62 tests, strict Clippy and formatting passed. Simulated batch exits were 0 and 1.
+- Follow-up binary (`0e88cc4c…`) VM-tested 2026-12-16 on LTSC 2024 (full) and LTSC 2021 (subset): all checks pass.
+  Results: `C:\Users\Administrator\TestEvidence\tunekit-2026-12-16-followup\RESULTS.md`.
+  The one-off Windows 10 Save hang did not recur. Both VMs reverted afterwards.
+
+## Not done
+Committed and pushed 2026-12-18, PR opened against `main`; not merged or released (needs 0.3.1 release after merge).
+No real-hardware or non-English Windows test.

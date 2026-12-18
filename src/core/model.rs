@@ -3,7 +3,7 @@
 
 use crate::core::compat::Layers;
 use crate::core::dx::DxProfile;
-use crate::core::export::{AFFINITY_SUBPATH, IFEO_PATH, IfeoExport, IrqExport, MSI_SUBPATH};
+use crate::core::export::{AFFINITY_SUBPATH, IFEO_PATH, MSI_SUBPATH};
 use crate::core::shader_cache::Decoded;
 use crate::core::tweaks::Root;
 
@@ -44,6 +44,7 @@ pub struct DxSwitch {
 
 #[derive(Debug, Clone)]
 pub struct PciDevice {
+    pub search_text: std::sync::OnceLock<String>,
     /// `VEN_xxxx&DEV_xxxx&...`
     pub hardware_key: String,
     /// Full registry path of the instance key.
@@ -68,19 +69,6 @@ impl PciDevice {
 
     pub fn msi_path(&self) -> String {
         format!("{}{MSI_SUBPATH}", self.path)
-    }
-
-    pub fn export(&self) -> IrqExport {
-        IrqExport {
-            path: self.path.clone(),
-            device_priority: self.device_priority,
-            device_policy: self.device_policy,
-            assignment_set_override: self.assignment_set_override,
-            msi_supported: self.msi_supported,
-            message_number_limit: self.message_number_limit,
-            affinity_missing: None,
-            msi_missing: None,
-        }
     }
 
     /// False when Windows reports that the device supports only line-based
@@ -375,6 +363,7 @@ pub enum Kind {
 
 #[derive(Debug, Clone)]
 pub struct Setting {
+    pub search_text: std::sync::OnceLock<String>,
     pub guid: Guid,
     pub subgroup: Guid,
     pub subgroup_name: String,
@@ -414,15 +403,6 @@ pub struct IfeoEntry {
 impl IfeoEntry {
     pub fn perf_path(&self) -> String {
         format!(r"{IFEO_PATH}\{}\PerfOptions", self.image)
-    }
-
-    pub fn export(&self) -> IfeoExport {
-        IfeoExport {
-            image: self.image.clone(),
-            cpu_priority: self.cpu_priority,
-            io_priority: self.io_priority,
-            page_priority: self.page_priority,
-        }
     }
 }
 
@@ -502,6 +482,12 @@ pub struct CompatEntry {
     pub layers: Layers,
 }
 
+/// Rows that could be decoded, plus diagnostics for unavailable entries.
+pub struct Rows<T> {
+    pub items: Vec<T>,
+    pub unavailable: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -568,6 +554,7 @@ mod tests {
     #[test]
     fn interrupt_support_labels() {
         let mut d = PciDevice {
+            search_text: Default::default(),
             hardware_key: String::new(),
             path: "P".into(),
             instance_id: String::new(),
@@ -589,6 +576,7 @@ mod tests {
 
     fn device(support: Option<u32>, max: Option<u32>) -> PciDevice {
         PciDevice {
+            search_text: Default::default(),
             hardware_key: String::new(),
             path: "P".into(),
             instance_id: String::new(),

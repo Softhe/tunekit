@@ -120,7 +120,12 @@ pub mod shell {
     pub fn export_power_scheme(_guid: &str, _path: &Path) -> io::Result<()> {
         Ok(())
     }
-    pub fn save_file_dialog(file_name: &str, _filter: &str, _ext: &str) -> Option<PathBuf> {
+    pub fn save_file_dialog(
+        _frame: &eframe::Frame,
+        file_name: &str,
+        _filter: &str,
+        _ext: &str,
+    ) -> Option<PathBuf> {
         Some(std::env::temp_dir().join(file_name))
     }
     pub fn pick_program_dialog() -> Option<PathBuf> {
@@ -176,6 +181,7 @@ pub mod irq {
 
     fn dev(name: &str, svc: &str, hw: &str, support: u32, max: u32, msi: Option<u32>) -> PciDevice {
         PciDevice {
+            search_text: Default::default(),
             hardware_key: hw.into(),
             path: format!(r"SYSTEM\CurrentControlSet\Enum\PCI\{hw}\4&1d2c3b4a&0&0008"),
             instance_id: format!(r"PCI\{hw}\4&1d2c3b4a&0&0008"),
@@ -270,9 +276,6 @@ pub mod irq {
     pub fn set_mask(_p: &str, _n: &str, _m: Option<u64>) -> io::Result<()> {
         Ok(())
     }
-    pub fn missing_key(_path: &str) -> Option<String> {
-        None
-    }
 }
 
 pub mod display {
@@ -335,6 +338,7 @@ pub mod power {
         Setting {
             guid: Guid(0x1000 + n),
             subgroup: Guid(n >> 4),
+            search_text: Default::default(),
             subgroup_name: sub.into(),
             name: name.into(),
             description: format!("Controls {}.", name.to_lowercase()),

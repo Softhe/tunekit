@@ -236,8 +236,14 @@ pub fn export_power_scheme(guid: &str, path: &std::path::Path) -> io::Result<()>
 }
 
 /// Native "Save as" dialog. Returns `None` if cancelled.
-pub fn save_file_dialog(file_name: &str, filter: &str, ext: &str) -> Option<std::path::PathBuf> {
+pub fn save_file_dialog(
+    _frame: &eframe::Frame,
+    file_name: &str,
+    filter: &str,
+    ext: &str,
+) -> Option<std::path::PathBuf> {
     rfd::FileDialog::new()
+        .set_parent(_frame)
         .set_file_name(file_name)
         .add_filter(filter, &[ext])
         .save_file()
