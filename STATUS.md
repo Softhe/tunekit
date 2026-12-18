@@ -1,4 +1,4 @@
-# Status — branch `t3/code-audit-bugs-fixes`
+# Status
 
 Updated 2026-12-18.
 
@@ -25,6 +25,8 @@ Updated 2026-12-18.
 - Greptile P2: Interrupts read errors name the registry key (affinity or MSI), e.g. on access denied.
 - Covered by unit tests and clippy; not VM-tested (error text only on Windows; demo backend is not in the Windows app).
 
+## Released
+- PR #19 merged to `main` 2026-12-18 (`99c4c04`). Released as 0.3.1 (version bump PR, tag `v0.3.1`, built by the release workflow).
+
 ## Not done
-Committed and pushed 2026-12-18, PR opened against `main`; not merged or released (needs 0.3.1 release after merge).
-No real-hardware or non-English Windows test.
+No real-hardware or non-English Windows test. Release `.exe` is unsigned (SignPath not set up).
