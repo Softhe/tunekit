@@ -69,11 +69,14 @@ pub fn devices() -> io::Result<crate::core::model::Rows<PciDevice>> {
                     .ok()
                     .flatten()
                     .unwrap_or_default(),
-                device_priority: reg::dword(HKLM, &aff, "DevicePriority")?,
-                device_policy: reg::dword(HKLM, &aff, "DevicePolicy")?,
-                assignment_set_override: reg::binary_mask(HKLM, &aff, "AssignmentSetOverride")?,
-                msi_supported: reg::dword(HKLM, &msi, "MSISupported")?,
-                message_number_limit: reg::dword(HKLM, &msi, "MessageNumberLimit")?,
+                device_priority: at(&aff, reg::dword(HKLM, &aff, "DevicePriority"))?,
+                device_policy: at(&aff, reg::dword(HKLM, &aff, "DevicePolicy"))?,
+                assignment_set_override: at(
+                    &aff,
+                    reg::binary_mask(HKLM, &aff, "AssignmentSetOverride"),
+                )?,
+                msi_supported: at(&msi, reg::dword(HKLM, &msi, "MSISupported"))?,
+                message_number_limit: at(&msi, reg::dword(HKLM, &msi, "MessageNumberLimit"))?,
                 interrupt_support: node.u32(&DEVPKEY_PCI_INTERRUPT_SUPPORT),
                 max_message_limit: node.u32(&DEVPKEY_PCI_INTERRUPT_MESSAGE_MAX),
                 search_text: Default::default(),
@@ -95,6 +98,18 @@ pub fn devices() -> io::Result<crate::core::model::Rows<PciDevice>> {
     })
 }
 
+/// Names the registry key in a read error, so a blocked device shows which
+/// key failed. Errors that already name it are left as they are.
+fn at<T>(key: &str, r: io::Result<T>) -> io::Result<T> {
+    r.map_err(|e| {
+        if e.to_string().contains(key) {
+            e
+        } else {
+            io::Error::new(e.kind(), format!("{key}: {e}"))
+        }
+    })
+}
+
 pub fn set_optional_dword(path: &str, name: &str, v: Option<u32>) -> io::Result<()> {
     match v {
         Some(v) => reg::set_dword(HKLM, path, name, v),
@@ -106,5 +121,33 @@ pub fn set_mask(path: &str, name: &str, mask: Option<u64>) -> io::Result<()> {
     match mask {
         Some(m) if m != 0 => reg::set_binary(HKLM, path, name, &crate::core::export::mask_bytes(m)),
         _ => reg::delete_value(HKLM, path, name),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::at;
+    use std::io;
+
+    #[test]
+    fn read_errors_name_the_key() {
+        let denied = at::<()>(
+            r"SYSTEM\Dev\Affinity Policy",
+            Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+        )
+        .unwrap_err();
+        assert!(
+            denied
+                .to_string()
+                .starts_with(r"SYSTEM\Dev\Affinity Policy: ")
+        );
+        assert_eq!(denied.kind(), io::ErrorKind::PermissionDenied);
+
+        let named = io::Error::new(
+            io::ErrorKind::InvalidData,
+            r"Unsupported mask: SYSTEM\Dev\Affinity Policy\AssignmentSetOverride (16 bytes)",
+        );
+        let kept = at::<()>(r"SYSTEM\Dev\Affinity Policy", Err(named)).unwrap_err();
+        assert!(kept.to_string().starts_with("Unsupported mask: "));
     }
 }

@@ -3,8 +3,8 @@
 Updated 2026-12-18.
 
 ## Done
-- Audit findings TK-01…TK-12 fixed in the working tree (uncommitted), base `a8f5415`.
-- `cargo test` (59), `cargo clippy -D warnings`, `cargo fmt --check` pass.
+- Audit findings TK-01…TK-12 fixed, base `a8f5415`. PR #19 (https://github.com/Softhe/tunekit/pull/19).
+- `cargo test` (63), `cargo clippy -D warnings` (Windows and Linux targets), `cargo fmt --check` pass.
 - VM tests on LTSC 2024 (26100.1742) and LTSC 2021 (19044.1288, PowerShell 5.1). Evidence and full results:
   `C:\Users\Administrator\TestEvidence\tunekit-2026-12-16-audit-fixes\RESULTS.md`.
   The restore fixes (TK-01, 03, 05, 06, 07, 11) pass on both. Both VMs reverted to "Clean install + SSH + Tools".
@@ -19,6 +19,11 @@ Updated 2026-12-18.
 - Follow-up binary (`0e88cc4c…`) VM-tested 2026-12-16 on LTSC 2024 (full) and LTSC 2021 (subset): all checks pass.
   Results: `C:\Users\Administrator\TestEvidence\tunekit-2026-12-16-followup\RESULTS.md`.
   The one-off Windows 10 Save hang did not recur. Both VMs reverted afterwards.
+
+## PR review fixes (2026-12-18)
+- Greptile P2: the demo backend (non-Windows builds) now keeps writes in memory, so demo exports include edits.
+- Greptile P2: Interrupts read errors name the registry key (affinity or MSI), e.g. on access denied.
+- Covered by unit tests and clippy; not VM-tested (error text only on Windows; demo backend is not in the Windows app).
 
 ## Not done
 Committed and pushed 2026-12-18, PR opened against `main`; not merged or released (needs 0.3.1 release after merge).

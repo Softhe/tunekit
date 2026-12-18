@@ -178,6 +178,10 @@ pub mod amd {
 pub mod irq {
     pub use crate::core::model::{DEVICE_POLICIES, DEVICE_PRIORITIES, PciDevice};
     use std::io;
+    use std::sync::{LazyLock, Mutex};
+
+    // Writes are kept in memory so exports reflect edits, as on Windows.
+    static DEVICES: LazyLock<Mutex<Vec<PciDevice>>> = LazyLock::new(|| Mutex::new(sample()));
 
     fn dev(name: &str, svc: &str, hw: &str, support: u32, max: u32, msi: Option<u32>) -> PciDevice {
         PciDevice {
@@ -197,7 +201,7 @@ pub mod irq {
         }
     }
 
-    pub fn devices() -> io::Result<Vec<PciDevice>> {
+    fn sample() -> Vec<PciDevice> {
         let mut v = vec![
             dev(
                 "AMD Radeon RX 7900 XTX",
@@ -268,12 +272,42 @@ pub mod irq {
         v[0].device_policy = Some(4);
         v[0].assignment_set_override = Some(0b100);
         v.sort_by_key(|d| d.name.to_lowercase());
-        Ok(v)
+        v
     }
-    pub fn set_optional_dword(_p: &str, _n: &str, _v: Option<u32>) -> io::Result<()> {
+
+    pub fn devices() -> io::Result<Vec<PciDevice>> {
+        Ok(DEVICES.lock().unwrap().clone())
+    }
+    pub fn set_optional_dword(path: &str, name: &str, v: Option<u32>) -> io::Result<()> {
+        let mut devices = DEVICES.lock().unwrap();
+        let Some(d) = devices
+            .iter_mut()
+            .find(|d| d.msi_path() == path || d.affinity_path() == path)
+        else {
+            return Ok(());
+        };
+        match name {
+            "MSISupported" => d.msi_supported = v,
+            "MessageNumberLimit" => d.message_number_limit = v,
+            "DevicePriority" => d.device_priority = v,
+            "DevicePolicy" => d.device_policy = v,
+            _ => (),
+        }
         Ok(())
     }
-    pub fn set_mask(_p: &str, _n: &str, _m: Option<u64>) -> io::Result<()> {
+    pub fn set_mask(path: &str, name: &str, m: Option<u64>) -> io::Result<()> {
+        let m = m.filter(|&m| m != 0);
+        match name {
+            "AssignmentSetOverride" => {
+                let mut devices = DEVICES.lock().unwrap();
+                if let Some(d) = devices.iter_mut().find(|d| d.affinity_path() == path) {
+                    d.assignment_set_override = m;
+                }
+            }
+            "ReservedCpuSets" => super::policy::store_reserved_cpu_sets(m),
+            "SmallProcessorMask" => super::policy::set_small_processor_mask(m)?,
+            _ => (),
+        }
         Ok(())
     }
 }
@@ -463,9 +497,21 @@ pub mod policy {
     };
     use crate::core::tweaks::Root;
     use std::io;
+    use std::sync::{LazyLock, Mutex};
 
-    pub fn ifeo_entries() -> io::Result<Vec<IfeoEntry>> {
-        Ok(vec![
+    // Writes are kept in memory so exports reflect edits, as on Windows.
+    static IFEO: LazyLock<Mutex<Vec<IfeoEntry>>> = LazyLock::new(|| Mutex::new(ifeo_sample()));
+    static SCHEDULING: LazyLock<Mutex<Scheduling>> = LazyLock::new(|| {
+        Mutex::new(Scheduling {
+            reserved_cpu_sets: Some(0b11),
+            small_processor_mask: None,
+        })
+    });
+    static COMPAT: LazyLock<Mutex<Vec<CompatEntry>>> =
+        LazyLock::new(|| Mutex::new(compat_sample()));
+
+    fn ifeo_sample() -> Vec<IfeoEntry> {
+        vec![
             IfeoEntry {
                 image: "audiodg.exe".into(),
                 cpu_priority: Some(3),
@@ -484,28 +530,69 @@ pub mod policy {
                 io_priority: Some(0),
                 page_priority: Some(1),
             },
-        ])
+        ]
     }
-    pub fn add_ifeo(_i: &str) -> io::Result<()> {
+    pub fn ifeo_entries() -> io::Result<Vec<IfeoEntry>> {
+        let mut v = IFEO.lock().unwrap().clone();
+        v.sort_by_cached_key(|e| e.image.to_lowercase());
+        Ok(v)
+    }
+    pub fn add_ifeo(image: &str) -> io::Result<()> {
+        let mut entries = IFEO.lock().unwrap();
+        if let Some(e) = entries.iter().find(|e| e.image.eq_ignore_ascii_case(image)) {
+            if e.cpu_priority.is_some() || e.io_priority.is_some() || e.page_priority.is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "Existing priority overrides found. Refresh the list.",
+                ));
+            }
+            return Ok(());
+        }
+        entries.push(IfeoEntry {
+            image: image.into(),
+            cpu_priority: None,
+            io_priority: None,
+            page_priority: None,
+        });
         Ok(())
     }
-    pub fn remove_ifeo(_i: &str) -> io::Result<()> {
+    pub fn remove_ifeo(image: &str) -> io::Result<()> {
+        IFEO.lock()
+            .unwrap()
+            .retain(|e| !e.image.eq_ignore_ascii_case(image));
         Ok(())
     }
-    pub fn set_ifeo_value(_e: &IfeoEntry, _n: &str, _v: Option<u32>) -> io::Result<()> {
+    pub fn set_ifeo_value(e: &IfeoEntry, name: &str, v: Option<u32>) -> io::Result<()> {
+        let mut entries = IFEO.lock().unwrap();
+        let Some(entry) = entries
+            .iter_mut()
+            .find(|x| x.image.eq_ignore_ascii_case(&e.image))
+        else {
+            return Ok(());
+        };
+        match name {
+            "CpuPriorityClass" => entry.cpu_priority = v,
+            "IoPriority" => entry.io_priority = v,
+            "PagePriority" => entry.page_priority = v,
+            _ => (),
+        }
         Ok(())
     }
-    pub fn set_small_processor_mask(_m: Option<u64>) -> io::Result<()> {
+    pub(super) fn store_reserved_cpu_sets(m: Option<u64>) {
+        SCHEDULING.lock().unwrap().reserved_cpu_sets = m.filter(|&m| m != 0);
+    }
+    pub fn set_small_processor_mask(m: Option<u64>) -> io::Result<()> {
+        SCHEDULING.lock().unwrap().small_processor_mask = m.filter(|&m| m != 0);
         Ok(())
     }
     pub fn scheduling() -> io::Result<Scheduling> {
-        Ok(Scheduling {
-            reserved_cpu_sets: Some(0b11),
-            small_processor_mask: None,
-        })
+        Ok(*SCHEDULING.lock().unwrap())
     }
     pub fn compat_entries() -> io::Result<Vec<CompatEntry>> {
-        Ok(vec![
+        Ok(COMPAT.lock().unwrap().clone())
+    }
+    fn compat_sample() -> Vec<CompatEntry> {
+        vec![
             CompatEntry {
                 root: Root::CurrentUser,
                 program: r"C:\Program Files (x86)\Steam\steamapps\common\Game\Game.exe".into(),
@@ -516,12 +603,24 @@ pub mod policy {
                 program: r"C:\Tools\legacy.exe".into(),
                 layers: Layers::parse("~ RUNASADMIN WINXPSP3"),
             },
-        ])
+        ]
     }
-    pub fn write_compat(_e: &CompatEntry) -> io::Result<()> {
+    pub fn write_compat(e: &CompatEntry) -> io::Result<()> {
+        let mut entries = COMPAT.lock().unwrap();
+        match entries
+            .iter_mut()
+            .find(|x| x.root == e.root && x.program.eq_ignore_ascii_case(&e.program))
+        {
+            Some(x) => x.layers = e.layers.clone(),
+            None => entries.push(e.clone()),
+        }
         Ok(())
     }
-    pub fn delete_compat(_e: &CompatEntry) -> io::Result<()> {
+    pub fn delete_compat(e: &CompatEntry) -> io::Result<()> {
+        COMPAT
+            .lock()
+            .unwrap()
+            .retain(|x| !(x.root == e.root && x.program.eq_ignore_ascii_case(&e.program)));
         Ok(())
     }
     pub fn processor_count() -> u32 {
@@ -553,5 +652,63 @@ pub mod memory {
         pub fn register(_m: u32, _vk: u32, _f: impl Fn() + Send + 'static) -> io::Result<Self> {
             Ok(Hotkey)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{irq, policy};
+
+    // Exports read the backend afresh, so demo writes must be kept.
+    #[test]
+    fn demo_writes_are_kept_for_exports() {
+        let cs2 = policy::ifeo_entries()
+            .unwrap()
+            .into_iter()
+            .find(|e| e.image == "cs2.exe")
+            .unwrap();
+        policy::set_ifeo_value(&cs2, "CpuPriorityClass", Some(2)).unwrap();
+        let cs2 = policy::ifeo_entries()
+            .unwrap()
+            .into_iter()
+            .find(|e| e.image == "cs2.exe")
+            .unwrap();
+        assert_eq!(cs2.cpu_priority, Some(2));
+
+        policy::add_ifeo("demo-test.exe").unwrap();
+        assert!(
+            policy::ifeo_entries()
+                .unwrap()
+                .iter()
+                .any(|e| e.image == "demo-test.exe")
+        );
+        policy::remove_ifeo("demo-test.exe").unwrap();
+        assert!(
+            !policy::ifeo_entries()
+                .unwrap()
+                .iter()
+                .any(|e| e.image == "demo-test.exe")
+        );
+
+        let nvme = irq::devices()
+            .unwrap()
+            .into_iter()
+            .find(|d| d.service == "stornvme")
+            .unwrap();
+        irq::set_optional_dword(&nvme.msi_path(), "MessageNumberLimit", Some(8)).unwrap();
+        irq::set_mask(&nvme.affinity_path(), "AssignmentSetOverride", Some(0b10)).unwrap();
+        let nvme = irq::devices()
+            .unwrap()
+            .into_iter()
+            .find(|d| d.service == "stornvme")
+            .unwrap();
+        assert_eq!(nvme.message_number_limit, Some(8));
+        assert_eq!(nvme.assignment_set_override, Some(0b10));
+
+        policy::set_small_processor_mask(Some(0b1100)).unwrap();
+        assert_eq!(
+            policy::scheduling().unwrap().small_processor_mask,
+            Some(0b1100)
+        );
     }
 }
