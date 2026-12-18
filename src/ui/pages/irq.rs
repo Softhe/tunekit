@@ -1,5 +1,5 @@
 use super::{App, Loaded, ToastKind, with_data};
-use crate::core::export::{self, Format};
+
 use crate::sys::irq::{self, DEVICE_POLICIES, DEVICE_PRIORITIES, PciDevice};
 use crate::sys::policy::processor_count;
 use crate::ui::theme::*;
@@ -17,7 +17,7 @@ pub enum Scope {
 
 #[derive(Default)]
 pub struct State {
-    pub data: Loaded<Vec<PciDevice>>,
+    pub data: Loaded<crate::core::model::Rows<PciDevice>>,
     filter: String,
     scope: Scope,
     /// The affinity mask being edited; written only when the user applies it.
@@ -27,23 +27,16 @@ pub struct State {
     editing: Option<usize>,
 }
 
+impl State {
+    pub fn reset(&mut self) {
+        self.data.reset();
+        self.affinity = None;
+        self.editing = None;
+    }
+}
 struct AffinityDraft {
     device: usize,
     mask: u64,
-}
-
-pub fn export(app: &App, f: Format) -> Option<String> {
-    let devs = app.irq.data.ready()?;
-    // Checked now rather than at load time: writes since then may have created keys.
-    let entries: Vec<_> = devs
-        .iter()
-        .map(|d| export::IrqExport {
-            affinity_missing: irq::missing_key(&d.affinity_path()),
-            msi_missing: irq::missing_key(&d.msi_path()),
-            ..d.export()
-        })
-        .collect();
-    Some(export::irq(&entries, f))
 }
 
 fn matches(d: &PciDevice, scope: Scope, filter: &str) -> bool {
@@ -58,16 +51,30 @@ fn matches(d: &PciDevice, scope: Scope, filter: &str) -> bool {
                 .any(|n| s.contains(n))
         }
     };
-    let f = filter.trim().to_lowercase();
     scope_ok
-        && (f.is_empty()
-            || d.name.to_lowercase().contains(&f)
-            || d.service.to_lowercase().contains(&f)
-            || d.hardware_key.to_lowercase().contains(&f))
+        && (filter.is_empty()
+            || d.search_text
+                .get_or_init(|| {
+                    format!("{}\n{}\n{}", d.name, d.service, d.hardware_key).to_lowercase()
+                })
+                .contains(filter))
 }
 
+fn load_rows() -> std::io::Result<crate::core::model::Rows<PciDevice>> {
+    #[cfg(windows)]
+    {
+        irq::devices()
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(crate::core::model::Rows {
+            items: irq::devices()?,
+            unavailable: Vec::new(),
+        })
+    }
+}
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
-    if !with_data(ui, "PCI devices", &mut app.irq.data, irq::devices) {
+    if !with_data(ui, "PCI devices", &mut app.irq.data, load_rows) {
         return;
     }
 
@@ -112,16 +119,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     ui.add_space(8.0);
 
-    let (scope, filter) = (app.irq.scope, app.irq.filter.as_str());
+    let (scope, filter) = (app.irq.scope, app.irq.filter.trim().to_lowercase());
     let mut writes: Vec<(usize, Write)> = Vec::new();
     // Borrowed, not cloned: this runs every frame. Edits are collected in
     // `writes` and applied once the table is drawn.
-    let devices = app.irq.data.ready().map_or(&[][..], Vec::as_slice);
+    let data = app.irq.data.ready().expect("loaded");
+    super::show_unavailable(ui, &data.unavailable);
+    let devices = &data.items;
 
     let rows: Vec<usize> = devices
         .iter()
         .enumerate()
-        .filter(|(_, d)| matches(d, scope, filter))
+        .filter(|(_, d)| matches(d, scope, &filter))
         .map(|(i, _)| i)
         .collect();
     let mut open_affinity = None;
@@ -142,7 +151,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // The editor first, so an affinity dialog opened from it sits on top.
     device_editor(app, ui, &mut open_affinity, &mut writes);
     if let Some(i) = open_affinity
-        && let Some(d) = app.irq.data.ready().and_then(|v| v.get(i))
+        && let Some(d) = app.irq.data.ready().and_then(|v| v.items.get(i))
     {
         app.irq.affinity = Some(AffinityDraft {
             device: i,
@@ -301,7 +310,7 @@ fn device_editor(
     writes: &mut Vec<(usize, Write)>,
 ) {
     let Some(i) = app.irq.editing else { return };
-    let Some(d) = app.irq.data.ready().and_then(|v| v.get(i)).cloned() else {
+    let Some(d) = app.irq.data.ready().and_then(|v| v.items.get(i)).cloned() else {
         app.irq.editing = None;
         return;
     };
@@ -641,7 +650,7 @@ enum Write {
 }
 
 fn apply(app: &mut App, i: usize, w: Write) {
-    let Some(d) = app.irq.data.ready().and_then(|v| v.get(i)).cloned() else {
+    let Some(d) = app.irq.data.ready().and_then(|v| v.items.get(i)).cloned() else {
         return;
     };
     // The page only offers valid values; this guards every write regardless.
@@ -664,7 +673,7 @@ fn apply(app: &mut App, i: usize, w: Write) {
     if !app.report(&d.name, r) {
         return;
     }
-    if let Some(d) = app.irq.data.ready_mut().and_then(|v| v.get_mut(i)) {
+    if let Some(d) = app.irq.data.ready_mut().and_then(|v| v.items.get_mut(i)) {
         match w {
             Write::Msi(v) => d.msi_supported = v,
             Write::Limit(v) => d.message_number_limit = v,
@@ -711,7 +720,7 @@ fn affinity_dialog(app: &mut App, ui: &mut egui::Ui, writes: &mut Vec<(usize, Wr
         return;
     };
     let i = draft.device;
-    let Some(d) = app.irq.data.ready().and_then(|v| v.get(i)) else {
+    let Some(d) = app.irq.data.ready().and_then(|v| v.items.get(i)) else {
         app.irq.affinity = None;
         return;
     };
@@ -768,6 +777,7 @@ mod tests {
 
     fn device() -> PciDevice {
         PciDevice {
+            search_text: Default::default(),
             hardware_key: String::new(),
             path: String::new(),
             instance_id: String::new(),
@@ -810,5 +820,20 @@ mod tests {
         let needed = NAME_MIN_W + COL_GAP + columns_width();
         assert!(fits_full_table(needed));
         assert!(!fits_full_table(needed - 1.0));
+    }
+
+    #[test]
+    fn search_indexes_once_and_matches_unicode() {
+        let mut d = device();
+        d.name = "Écran".into();
+        d.service = "HDAudBus".into();
+        d.hardware_key = "VEN_ABC".into();
+        assert!(matches(&d, Scope::All, ""));
+        assert!(d.search_text.get().is_none());
+        for query in ["écran", "hdaud", "ven_abc"] {
+            assert!(matches(&d, Scope::Audio, query));
+        }
+        assert!(d.search_text.get().is_some());
+        assert!(!matches(&d, Scope::Graphics, "écran"));
     }
 }

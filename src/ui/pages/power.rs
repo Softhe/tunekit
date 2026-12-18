@@ -11,7 +11,7 @@ pub struct State {
     filter: String,
 }
 
-pub fn header(app: &mut App, ui: &mut egui::Ui) {
+pub fn header(app: &mut App, ui: &mut egui::Ui, frame: &eframe::Frame) {
     let Some(state) = app.power.data.ready() else {
         return;
     };
@@ -32,7 +32,7 @@ pub fn header(app: &mut App, ui: &mut egui::Ui) {
     )
     .clicked()
         && let Some(path) =
-            crate::sys::shell::save_file_dialog(&format!("{name}.pow"), "Power plan", "pow")
+            crate::sys::shell::save_file_dialog(frame, &format!("{name}.pow"), "Power plan", "pow")
     {
         app.background(ui.ctx(), move || {
             crate::sys::shell::export_power_scheme(&guid.to_string(), &path)
@@ -157,9 +157,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 }
             };
             let matches = filter.is_empty()
-                || s.name.to_lowercase().contains(&filter)
-                || s.description.to_lowercase().contains(&filter)
-                || s.guid.to_string().contains(&filter);
+                || s.search_text
+                    .get_or_init(|| {
+                        format!("{}\n{}\n{}", s.name, s.description, s.guid).to_lowercase()
+                    })
+                    .contains(&filter);
             if matches {
                 groups[pos].1.push((i, s));
             }

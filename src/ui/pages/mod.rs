@@ -27,24 +27,29 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-type Exporter = Box<dyn Fn(&App, Format) -> Option<String>>;
+mod snapshot;
 
 /// Page-specific buttons in the header (laid out right-to-left).
-pub fn header_actions(app: &mut App, ui: &mut egui::Ui) {
-    let export: Option<(&str, Exporter)> = match app.page {
-        Page::Interrupts => Some(("pci_irqs", Box::new(irq::export))),
-        Page::Scheduling => Some(("scheduling", Box::new(scheduling::export))),
-        Page::Priorities => Some(("ifeo", Box::new(priorities::export))),
-        Page::Compatibility => Some(("compatibility", Box::new(compat::export))),
+pub fn header_actions(app: &mut App, ui: &mut egui::Ui, frame: &eframe::Frame) {
+    let export = match app.page {
+        Page::Interrupts => Some("pci_irqs"),
+        Page::Scheduling => Some("scheduling"),
+        Page::Priorities => Some("ifeo"),
+        Page::Compatibility => Some("compatibility"),
         _ => None,
     };
-    if let Some((name, make)) = export {
+    if let Some(name) = export {
         widgets::command_menu(
             ui,
             crate::ui::theme::glyph::SAVE,
             "Export",
             "Save the current settings as a .reg file or .bat script",
             |ui| {
+                if matches!(app.page, Page::Interrupts | Page::Scheduling) {
+                    ui.set_max_width(285.0);
+                    ui.label("Registry files skip missing keys. Use the batch script to also undo settings added under those keys later.");
+                    ui.separator();
+                }
                 for f in [Format::Reg, Format::Bat] {
                     let label = match f {
                         Format::Reg => "Registry file (.reg)",
@@ -52,31 +57,30 @@ pub fn header_actions(app: &mut App, ui: &mut egui::Ui) {
                     };
                     if ui.button(label).clicked() {
                         ui.close();
-                        if let Some(text) = make(app, f) {
-                            save_export(app, name, f, &text);
-                        }
+                        save_export(app, name, f, frame);
                     }
                 }
             },
         );
     }
     if app.page == Page::Power {
-        power::header(app, ui);
+        power::header(app, ui, frame);
     }
 }
 
-fn save_export(app: &mut App, name: &str, f: Format, text: &str) {
+fn save_export(app: &mut App, name: &str, f: Format, frame: &eframe::Frame) {
     let ext = f.extension();
     let filter = if f == Format::Reg {
         "Registry file"
     } else {
         "Batch file"
     };
-    let Some(path) = crate::sys::shell::save_file_dialog(&format!("{name}.{ext}"), filter, ext)
+    let Some(path) =
+        crate::sys::shell::save_file_dialog(frame, &format!("{name}.{ext}"), filter, ext)
     else {
         return;
     };
-    match std::fs::write(&path, f.encode(text)) {
+    match snapshot::capture(app.page, f).and_then(|text| snapshot::save(&path, &f.encode(&text))) {
         Ok(()) => app.toast(ToastKind::Success, format!("Saved {}", path.display())),
         Err(e) => app.toast(ToastKind::Error, format!("Could not save: {e}")),
     }
@@ -101,5 +105,11 @@ pub fn with_data<T: Send + 'static>(
             widgets::loading(ui, what);
             false
         }
+    }
+}
+
+fn show_unavailable(ui: &mut egui::Ui, errors: &[String]) {
+    for error in errors {
+        widgets::error_box(ui, &format!("Unavailable for editing: {error}"));
     }
 }

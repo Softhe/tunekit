@@ -18,7 +18,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     ) {
         return;
     }
-    let list = app.displays.data.ready().cloned().unwrap_or_default();
+    let list = app.displays.data.ready().expect("loaded");
     if list.is_empty() {
         widgets::empty_state(
             ui,
@@ -26,7 +26,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             "Windows reported no active display paths.",
         );
     }
-    for d in &list {
+    for d in list {
         widgets::card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&d.monitor_name).size(17.0).family(semibold()));

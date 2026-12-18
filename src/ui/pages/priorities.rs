@@ -1,5 +1,5 @@
 use super::{App, Loaded, ToastKind, with_data};
-use crate::core::export::{self, Format};
+
 use crate::sys::policy::{self, CPU_PRIORITIES, IO_PRIORITIES, IfeoEntry, PAGE_PRIORITIES};
 use crate::ui::theme::*;
 use crate::ui::{Confirm, widgets};
@@ -7,25 +7,25 @@ use egui::RichText;
 
 #[derive(Default)]
 pub struct State {
-    pub data: Loaded<Vec<IfeoEntry>>,
+    pub data: Loaded<crate::core::model::Rows<IfeoEntry>>,
     new_name: String,
 }
 
-pub fn export(app: &App, f: Format) -> Option<String> {
-    let e = app.ifeo.data.ready()?;
-    Some(export::ifeo(
-        &e.iter().map(IfeoEntry::export).collect::<Vec<_>>(),
-        f,
-    ))
+fn load_rows() -> std::io::Result<crate::core::model::Rows<IfeoEntry>> {
+    #[cfg(windows)]
+    {
+        policy::ifeo_entries()
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(crate::core::model::Rows {
+            items: policy::ifeo_entries()?,
+            unavailable: Vec::new(),
+        })
+    }
 }
-
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
-    if !with_data(
-        ui,
-        "process priorities",
-        &mut app.ifeo.data,
-        policy::ifeo_entries,
-    ) {
+    if !with_data(ui, "process priorities", &mut app.ifeo.data, load_rows) {
         return;
     }
 
@@ -50,7 +50,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         },
     );
 
-    let entries = app.ifeo.data.ready().cloned().unwrap_or_default();
+    let data = app.ifeo.data.ready().expect("loaded");
+    super::show_unavailable(ui, &data.unavailable);
+    let entries = &data.items;
     if entries.is_empty() {
         widgets::empty_state(
             ui,
@@ -102,9 +104,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     });
 
     for (i, name, v) in writes {
-        let e = entries[i].clone();
+        let e = app.ifeo.data.ready().expect("loaded").items[i].clone();
         if app.report(&e.image, policy::set_ifeo_value(&e, name, v))
-            && let Some(e) = app.ifeo.data.ready_mut().and_then(|l| l.get_mut(i))
+            && let Some(e) = app.ifeo.data.ready_mut().and_then(|l| l.items.get_mut(i))
         {
             match name {
                 "CpuPriorityClass" => e.cpu_priority = v,
@@ -116,16 +118,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if let Some(e) = remove {
         app.ask(Confirm {
             title: format!("Remove {}?", e.image),
-            body: "Its priority overrides (PerfOptions) are deleted. Other Image File Execution Options for \
-                   this program are left untouched."
+            body: "Remove CPU, I/O and memory priority overrides for this program? Other registry values and subkeys will be preserved."
                 .into(),
             confirm: "Remove".into(),
             danger: true,
             action: Box::new(move |app, _| {
-                if app.report(&e.image, policy::remove_ifeo(&e.image))
-                    && let Some(l) = app.ifeo.data.ready_mut() {
-                        l.retain(|x| x.image != e.image);
-                    }
+                app.report(&e.image, policy::remove_ifeo(&e.image));
+                app.ifeo.data.reset();
             }),
         });
     }
@@ -143,20 +142,20 @@ fn add(app: &mut App) {
         .ifeo
         .data
         .ready()
-        .is_some_and(|l| l.iter().any(|e| e.image.eq_ignore_ascii_case(&image)))
+        .is_some_and(|l| l.items.iter().any(|e| e.image.eq_ignore_ascii_case(&image)))
     {
         app.toast(ToastKind::Info, format!("{image} is already listed"));
         return;
     }
     if app.report(&image, policy::add_ifeo(&image)) {
         if let Some(l) = app.ifeo.data.ready_mut() {
-            l.push(IfeoEntry {
+            l.items.push(IfeoEntry {
                 image,
                 cpu_priority: None,
                 io_priority: None,
                 page_priority: None,
             });
-            l.sort_by_key(|e| e.image.to_lowercase());
+            l.items.sort_by_cached_key(|e| e.image.to_lowercase());
         }
         app.ifeo.new_name.clear();
     }

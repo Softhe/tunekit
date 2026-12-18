@@ -1,6 +1,6 @@
 use super::irq::cpu_chips;
 use super::{App, Loaded, with_data};
-use crate::core::export::{self, Format, KERNEL_PATH};
+use crate::core::export::KERNEL_PATH;
 use crate::sys::irq::set_mask;
 use crate::sys::policy::{self, KGROUP_PATH, Scheduling, processor_count};
 use crate::ui::theme::*;
@@ -10,16 +10,6 @@ use egui::RichText;
 #[derive(Default)]
 pub struct State {
     pub data: Loaded<Scheduling>,
-}
-
-pub fn export(app: &App, f: Format) -> Option<String> {
-    let s = app.sched.data.ready()?;
-    Some(export::scheduling(
-        s.reserved_cpu_sets,
-        s.small_processor_mask,
-        crate::sys::irq::missing_key(KGROUP_PATH).as_deref(),
-        f,
-    ))
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {

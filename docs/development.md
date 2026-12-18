@@ -100,9 +100,11 @@ all of them.
 - Stored values outside the range a device or power setting reports are shown as they are, not
   clamped and saved.
 - Removing a process priority or compatibility entry also removes the key it leaves empty.
-- Interrupt and CPU scheduling exports restore the exported state exactly: a key that didn't exist
-  at export time is deleted on import (`[-key]` in `.reg`), and the `.bat` deletes a value only if
-  it exists.
+- Exports read fresh registry values. A read or encoding error cancels the save.
+  Restore files only remove managed values. Registry imports skip keys absent at capture time.
+  Batch restores also remove managed values created later under those keys.
+  Batch restores use Windows PowerShell and the 64-bit registry view. Only hex-encoded
+  data follows the script. Failed operations produce a nonzero exit code.
 - Memory lists are purged with `NtSetSystemInformation(SystemMemoryListInformation)`. The global
   hotkey uses `RegisterHotKey`; a letter, digit or editing key needs Ctrl or Alt, and only F1–F24
   can be bound alone.

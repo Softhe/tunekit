@@ -80,6 +80,10 @@ fn enumerate(
     Ok(out)
 }
 
+fn metadata_error(field: &str, error: io::Error, fallback: String) -> String {
+    crate::trace::mark(&format!("Power {field}: {error}"));
+    fallback
+}
 fn friendly_name(scheme: Option<&GUID>, subgroup: Option<&GUID>, setting: Option<&GUID>) -> String {
     read_string(|b, s| unsafe {
         PowerReadFriendlyName(
@@ -91,7 +95,18 @@ fn friendly_name(scheme: Option<&GUID>, subgroup: Option<&GUID>, setting: Option
             s,
         )
     })
-    .unwrap_or_default()
+    .unwrap_or_else(|e| {
+        metadata_error(
+            "name",
+            e,
+            setting
+                .or(subgroup)
+                .or(scheme)
+                .map(Guid::from_sys)
+                .map(|g| g.to_string())
+                .unwrap_or_else(|| "Unknown".into()),
+        )
+    })
 }
 
 /// Reads every setting of one subgroup (`None`: settings outside any subgroup).
@@ -149,7 +164,7 @@ fn read_setting(
     let description = read_string(|b, s| unsafe {
         PowerReadDescription(std::ptr::null_mut(), scheme, sg, &setting, b, s)
     })
-    .unwrap_or_default();
+    .unwrap_or_else(|e| metadata_error("description", e, "Description unavailable".into()));
 
     let mut min = 0u32;
     let kind = if unsafe { PowerReadValueMin(std::ptr::null_mut(), sg, &setting, &mut min) } == 0 {
@@ -171,7 +186,7 @@ fn read_setting(
         let unit = read_string(|b, s| unsafe {
             PowerReadValueUnitsSpecifier(std::ptr::null_mut(), sg, &setting, b, s)
         })
-        .unwrap_or_default();
+        .unwrap_or_else(|e| metadata_error("unit", e, String::new()));
         Kind::Range {
             min,
             max,
@@ -197,11 +212,14 @@ fn read_setting(
             }
             let name = read_string(|b, s| unsafe {
                 PowerReadPossibleFriendlyName(std::ptr::null_mut(), sg, &setting, i, b, s)
-            })?;
+            })
+            .unwrap_or_else(|e| metadata_error("option", e, i.to_string()));
             let desc = read_string(|b, s| unsafe {
                 PowerReadPossibleDescription(std::ptr::null_mut(), sg, &setting, i, b, s)
             })
-            .unwrap_or_default();
+            .unwrap_or_else(|e| {
+                metadata_error("option description", e, "Description unavailable".into())
+            });
             options.push((i, name, desc));
         }
         Kind::Options(options)
@@ -210,6 +228,7 @@ fn read_setting(
     Ok(Setting {
         guid: Guid::from_sys(&setting),
         subgroup: subgroup.map_or(NO_SUBGROUP, Guid::from_sys),
+        search_text: Default::default(),
         subgroup_name: subgroup_name.to_string(),
         name: friendly_name(Some(scheme), subgroup, Some(&setting)),
         description,
