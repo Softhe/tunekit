@@ -91,7 +91,31 @@ pub struct Platform {
     pub gpu_scheduling: Option<bool>,
 }
 
+/// What to do with a tweak's backup before turning the tweak on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Backup {
+    /// The tweak is already applied: whatever was saved earlier still holds.
+    Keep,
+    /// Save this (see [`encode_prior`]), replacing any older backup.
+    Save(String),
+    /// The value can't be restored later, so it must not be overwritten.
+    Refuse,
+}
+
 impl Toggle {
+    /// The backup to make before turning this tweak on over `current`. An older
+    /// backup never survives here: the tweak being off means the value was changed
+    /// outside TuneKit since, and that newer value is the one to bring back.
+    pub fn backup(&self, current: Option<u32>, restorable: bool) -> Backup {
+        if self.is_on(current) {
+            Backup::Keep
+        } else if restorable {
+            Backup::Save(encode_prior(current))
+        } else {
+            Backup::Refuse
+        }
+    }
+
     /// Why this tweak has no effect on this system, or `None` when it does (or
     /// when support can't be determined).
     pub fn unsupported(&self, p: &Platform) -> Option<String> {
@@ -456,6 +480,23 @@ mod tests {
         assert_eq!(t.off_target(Some(DwordState::Set(1))), DwordState::Absent);
         let fse = toggle("force_direct_flip");
         assert_eq!(fse.off_target(decode_prior("garbage")), DwordState::Set(0));
+    }
+
+    #[test]
+    fn turning_on_backs_up_the_value_it_replaces() {
+        let t = toggle("hags_off");
+        assert_eq!(t.backup(None, true), Backup::Save("absent".into()));
+        // Turned on over "absent", then set to 2 in Windows Settings: turning it on
+        // again must save the 2, whatever was saved the first time.
+        let Backup::Save(saved) = t.backup(Some(2), true) else {
+            panic!("a changed value must be backed up again");
+        };
+        assert_eq!(t.off_target(decode_prior(&saved)), DwordState::Set(2));
+        // Already applied: the earlier backup is still the right one.
+        assert_eq!(t.backup(Some(1), true), Backup::Keep);
+        // A value that can't be restored is never overwritten.
+        assert_eq!(t.backup(None, false), Backup::Refuse);
+        assert_eq!(t.backup(Some(2), false), Backup::Refuse);
     }
 
     #[test]

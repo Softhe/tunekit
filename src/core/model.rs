@@ -446,10 +446,21 @@ pub fn normalize_image(name: &str) -> Result<String, &'static str> {
 
 pub const KGROUP_PATH: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\kernel\KGroups\00";
 
-#[derive(Debug, Clone, Copy)]
+/// CPU masks, each on its own: `Err` says why one couldn't be read, so that it
+/// doesn't hide the other.
+#[derive(Debug, Clone)]
 pub struct Scheduling {
-    pub reserved_cpu_sets: Option<u64>,
-    pub small_processor_mask: Option<u64>,
+    pub reserved_cpu_sets: Result<Option<u64>, String>,
+    pub small_processor_mask: Result<Option<u64>, String>,
+}
+
+/// The mask with every one of `cpus` CPUs selected (at most 64).
+pub fn all_cpus(cpus: u32) -> u64 {
+    if cpus >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << cpus) - 1
+    }
 }
 
 /// TuneKit runs as a different account from the one signed in to the Windows
@@ -498,6 +509,13 @@ mod tests {
         assert_eq!(normalize_image("CS2.EXE"), Ok("cs2.exe".into()));
         assert!(normalize_image(r"C:\x\game.exe").is_err());
         assert!(normalize_image("").is_err());
+    }
+
+    #[test]
+    fn all_cpus_mask() {
+        assert_eq!(all_cpus(1), 1);
+        assert_eq!(all_cpus(24), 0xFF_FFFF);
+        assert_eq!(all_cpus(64), u64::MAX);
     }
 
     #[test]

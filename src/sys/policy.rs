@@ -87,9 +87,11 @@ pub fn set_ifeo_value(e: &IfeoEntry, name: &str, v: Option<u32>) -> io::Result<(
 // ------------------------------------------------------------ Scheduling
 
 pub fn scheduling() -> io::Result<Scheduling> {
+    let mask =
+        |path: &str, name: &str| reg::binary_mask(HKLM, path, name).map_err(|e| e.to_string());
     Ok(Scheduling {
-        reserved_cpu_sets: reg::binary_mask(HKLM, KERNEL_PATH, "ReservedCpuSets")?,
-        small_processor_mask: reg::binary_mask(HKLM, KGROUP_PATH, "SmallProcessorMask")?,
+        reserved_cpu_sets: mask(KERNEL_PATH, "ReservedCpuSets"),
+        small_processor_mask: mask(KGROUP_PATH, "SmallProcessorMask"),
     })
 }
 

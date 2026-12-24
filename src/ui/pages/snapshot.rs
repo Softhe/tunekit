@@ -147,6 +147,7 @@ pub(super) fn capture(page: Page, format: Format) -> io::Result<String> {
                     key,
                     name,
                     value
+                        .map_err(io::Error::other)?
                         .map(u64::to_le_bytes)
                         .as_ref()
                         .map(|b| (3, b.as_slice())),
