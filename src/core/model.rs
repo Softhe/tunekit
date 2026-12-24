@@ -220,7 +220,7 @@ pub struct Display {
 pub fn plausible_pixel_rate_mhz(raw_hz: u64, timing_known: bool) -> Option<f64> {
     // All-ones in the low 32 bits (give or take rounding by the driver) is a sentinel.
     let sentinel = (0xFFFF_0000..=u64::from(u32::MAX)).contains(&raw_hz) || raw_hz == u64::MAX;
-    (timing_known && !sentinel && raw_hz >= 1_000_000).then(|| raw_hz as f64 / 1e6)
+    (timing_known && !sentinel && raw_hz >= 1_000_000).then_some(raw_hz as f64 / 1e6)
 }
 
 /// Horizontal frequency in kHz; real signals are well above 1 kHz.
