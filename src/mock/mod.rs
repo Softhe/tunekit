@@ -503,8 +503,8 @@ pub mod policy {
     static IFEO: LazyLock<Mutex<Vec<IfeoEntry>>> = LazyLock::new(|| Mutex::new(ifeo_sample()));
     static SCHEDULING: LazyLock<Mutex<Scheduling>> = LazyLock::new(|| {
         Mutex::new(Scheduling {
-            reserved_cpu_sets: Some(0b11),
-            small_processor_mask: None,
+            reserved_cpu_sets: Ok(Some(0b11)),
+            small_processor_mask: Ok(None),
         })
     });
     static COMPAT: LazyLock<Mutex<Vec<CompatEntry>>> =
@@ -579,14 +579,14 @@ pub mod policy {
         Ok(())
     }
     pub(super) fn store_reserved_cpu_sets(m: Option<u64>) {
-        SCHEDULING.lock().unwrap().reserved_cpu_sets = m.filter(|&m| m != 0);
+        SCHEDULING.lock().unwrap().reserved_cpu_sets = Ok(m.filter(|&m| m != 0));
     }
     pub fn set_small_processor_mask(m: Option<u64>) -> io::Result<()> {
-        SCHEDULING.lock().unwrap().small_processor_mask = m.filter(|&m| m != 0);
+        SCHEDULING.lock().unwrap().small_processor_mask = Ok(m.filter(|&m| m != 0));
         Ok(())
     }
     pub fn scheduling() -> io::Result<Scheduling> {
-        Ok(*SCHEDULING.lock().unwrap())
+        Ok(SCHEDULING.lock().unwrap().clone())
     }
     pub fn compat_entries() -> io::Result<Vec<CompatEntry>> {
         Ok(COMPAT.lock().unwrap().clone())
@@ -708,7 +708,7 @@ mod tests {
         policy::set_small_processor_mask(Some(0b1100)).unwrap();
         assert_eq!(
             policy::scheduling().unwrap().small_processor_mask,
-            Some(0b1100)
+            Ok(Some(0b1100))
         );
     }
 }

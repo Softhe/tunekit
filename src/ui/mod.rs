@@ -699,7 +699,7 @@ impl App {
             Page::Interrupts => self.irq.reset(),
             Page::Displays => self.displays.data.reset(),
             Page::Power => self.power.data.reset(),
-            Page::Scheduling => self.sched.data.reset(),
+            Page::Scheduling => self.sched.reset(),
             Page::Priorities => self.ifeo.data.reset(),
             Page::Compatibility => self.compat.data.reset(),
             Page::Memory => self.memory.refresh_now(),

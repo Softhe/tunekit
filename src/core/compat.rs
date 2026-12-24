@@ -24,9 +24,11 @@ pub const GROUPS: &[Group] = &[
     },
     Group {
         label: "Program DPI",
+        // As written by the Properties dialog: "I signed in to Windows" is
+        // FORCEOFF, "I open this program" is FORCEON.
         options: &[
-            ("PERPROCESSSYSTEMDPIFORCEOFF", "At app start"),
-            ("PERPROCESSSYSTEMDPIFORCEON", "At sign-in"),
+            ("PERPROCESSSYSTEMDPIFORCEOFF", "At sign-in"),
+            ("PERPROCESSSYSTEMDPIFORCEON", "At app start"),
         ],
     },
     Group {
@@ -198,6 +200,14 @@ mod tests {
         assert_eq!(l.selected[4], None);
         assert_eq!(l.extra, vec!["FOOBAR"]);
         assert_eq!(l.to_value(), "WIN8RTM FOOBAR");
+    }
+
+    #[test]
+    fn program_dpi_labels_match_the_properties_dialog() {
+        let group = GROUPS.iter().find(|g| g.label == "Program DPI").unwrap();
+        let label = |flag| group.options.iter().find(|o| o.0 == flag).unwrap().1;
+        assert_eq!(label("PERPROCESSSYSTEMDPIFORCEOFF"), "At sign-in");
+        assert_eq!(label("PERPROCESSSYSTEMDPIFORCEON"), "At app start");
     }
 
     #[test]
