@@ -12,7 +12,7 @@ pub mod registry;
 pub mod shell;
 
 use crate::core::gpu::GpuSummary;
-use crate::core::tweaks::{self, DwordState, Toggle};
+use crate::core::tweaks::{self, Backup, DwordState, Toggle};
 use std::io;
 use std::path::PathBuf;
 
@@ -114,14 +114,17 @@ pub fn toggle_state(t: &Toggle) -> io::Result<bool> {
     read_tweak(t).map(|(v, _)| t.is_on(v))
 }
 
-/// Turning a tweak on first saves the value it replaces (once); turning it off
+/// Turning a tweak on first saves the value it replaces; turning it off
 /// restores that value, or the tweak's documented default if none was saved.
 pub fn set_toggle(t: &Toggle, on: bool) -> io::Result<()> {
     if on {
         let (current, restorable) = read_tweak(t)?;
-        if !t.is_on(current) && registry::string(t.root, tweaks::RESTORE_PATH, t.id)?.is_none() {
-            // Never overwrite a value that turning the tweak off couldn't bring back.
-            if !restorable {
+        match t.backup(current, restorable) {
+            Backup::Keep => {}
+            Backup::Save(prior) => {
+                registry::set_string(t.root, tweaks::RESTORE_PATH, t.id, &prior)?;
+            }
+            Backup::Refuse => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!(
@@ -131,12 +134,6 @@ pub fn set_toggle(t: &Toggle, on: bool) -> io::Result<()> {
                     ),
                 ));
             }
-            registry::set_string(
-                t.root,
-                tweaks::RESTORE_PATH,
-                t.id,
-                &tweaks::encode_prior(current),
-            )?;
         }
         apply_tweak(t, DwordState::Set(t.on))
     } else {
@@ -170,4 +167,71 @@ pub fn set_tdr_level(value: Option<u32>) -> io::Result<()> {
         "TdrLevel",
         value.map_or(DwordState::Absent, DwordState::Set),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::tweaks::{Category, Requires, Root};
+    use winreg::enums::HKEY_CURRENT_USER;
+
+    /// A throwaway HKCU key, deleted even when the test fails.
+    struct Scratch(&'static str, &'static str);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let hkcu = winreg::RegKey::predef(HKEY_CURRENT_USER);
+            let _ = hkcu.delete_subkey_all(self.0);
+            let _ = registry::delete_value(Root::CurrentUser, tweaks::RESTORE_PATH, self.1);
+            // Leave no empty keys behind either; ones holding real backups stay.
+            let _ =
+                registry::delete_key_if_empty(Root::CurrentUser, tweaks::RESTORE_PARENT, "Restore");
+            let _ = registry::delete_key_if_empty(Root::CurrentUser, "Software", "TuneKit");
+        }
+    }
+
+    #[test]
+    fn turning_off_restores_a_value_changed_outside_tunekit() {
+        let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+        let path = leak(format!(r"Software\TuneKit-test-{}", std::process::id()));
+        let id = leak(format!("test-{}", std::process::id()));
+        let _scratch = Scratch(path, id);
+        let t = Toggle {
+            id,
+            title: "",
+            summary: "",
+            category: Category::Driver,
+            root: Root::CurrentUser,
+            path,
+            value: "Value",
+            field: None,
+            on: 1,
+            off: DwordState::Absent,
+            needs_reboot: false,
+            wiki: "",
+            requires: Requires::Any,
+        };
+        let read = || registry::dword(t.root, t.path, t.value).unwrap();
+        let backup = || registry::string(t.root, tweaks::RESTORE_PATH, t.id).unwrap();
+
+        set_toggle(&t, true).unwrap();
+        assert_eq!((read(), backup().as_deref()), (Some(1), Some("absent")));
+        // Applying it again keeps the backup of the original state.
+        set_toggle(&t, true).unwrap();
+        assert_eq!(backup().as_deref(), Some("absent"));
+
+        // Changed outside TuneKit, then turned on and off again.
+        registry::set_dword(t.root, t.path, t.value, 2).unwrap();
+        set_toggle(&t, true).unwrap();
+        assert_eq!((read(), backup().as_deref()), (Some(1), Some("2")));
+        set_toggle(&t, false).unwrap();
+        assert_eq!((read(), backup()), (Some(2), None));
+
+        // A stale backup doesn't let a value that can't be restored be overwritten.
+        set_toggle(&t, true).unwrap();
+        registry::set_string(t.root, t.path, t.value, "text").unwrap();
+        assert!(set_toggle(&t, true).is_err());
+        let kept = registry::string(t.root, t.path, t.value).unwrap();
+        assert_eq!(kept.as_deref(), Some("text"));
+    }
 }

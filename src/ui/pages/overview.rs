@@ -68,7 +68,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             (None, _) => widgets::pill(ui, "Unreadable", DANGER),
                             (Some(true), None) => widgets::pill(ui, "Applied", OK),
                             (Some(true), Some(_)) => widgets::pill(ui, "Applied, no effect", WARN),
-                            (Some(false), None) => widgets::pill(ui, "Windows default", FAINT),
+                            (Some(false), None) => widgets::pill(ui, "Not applied", FAINT),
                             (Some(false), Some(_)) => widgets::pill(ui, "Not supported", FAINT),
                         };
                         if let Some(why) = unsupported {

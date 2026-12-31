@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-18.
+Updated 2026-12-25.
 
 ## Done
 - Audit findings TK-01…TK-12 fixed, base `a8f5415`. PR #19 (https://github.com/Softhe/tunekit/pull/19).
@@ -27,6 +27,15 @@ Updated 2026-12-18.
 
 ## Released
 - PR #19 merged to `main` 2026-12-18 (`99c4c04`). Released as 0.3.1 (version bump PR, tag `v0.3.1`, built by the release workflow).
+
+## Audit 2026-12-25, group 1: correct settings (in review)
+- Program DPI labels were swapped; the mapping was checked against the values the Windows Properties dialog writes.
+- Turning a graphics fix on again backs up a value changed outside TuneKit, so turning it off restores that value.
+- CPU scheduling edits a draft with Apply and Cancel, refuses to reserve every CPU, and shows an unreadable mask on its own.
+- Overview says "Not applied" instead of "Windows default".
+- Verified: 68 tests (one on temporary HKCU keys), Clippy on both targets, release build driven on the build PC.
+- Pending: Apply on CPU scheduling in a VM. Wiki pages Overview, Compatibility and CPU-scheduling after release.
+- Next: group 2 dialogs and editing, group 3 AMD and system tools, group 4 CI and hardening.
 
 ## Not done
 No real-hardware or non-English Windows test. Release `.exe` is unsigned (SignPath not set up).

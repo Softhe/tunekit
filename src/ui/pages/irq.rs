@@ -1,5 +1,6 @@
 use super::{App, Loaded, ToastKind, with_data};
 
+use crate::core::model::all_cpus;
 use crate::sys::irq::{self, DEVICE_POLICIES, DEVICE_PRIORITIES, PciDevice};
 use crate::sys::policy::processor_count;
 use crate::ui::theme::*;
@@ -748,11 +749,7 @@ fn affinity_dialog(app: &mut App, ui: &mut egui::Ui, writes: &mut Vec<(usize, Wr
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             if ui.button("All").clicked() {
-                *mask = if cpus >= 64 {
-                    u64::MAX
-                } else {
-                    (1u64 << cpus) - 1
-                };
+                *mask = all_cpus(cpus);
             }
             if ui.button("None").clicked() {
                 *mask = 0;
